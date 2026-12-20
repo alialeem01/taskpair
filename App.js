@@ -37,6 +37,7 @@ import {
   selectViews,
 } from './pairs';
 import { buildInviteMessage, parseInvite } from './invite';
+import { registerPush, sendPush } from './push';
 import {
   registerBackgroundSync,
   loadSeen,
@@ -609,6 +610,7 @@ export default function App() {
   const [invite, setInvite] = useState(null); // { space, from } or null
   const [screen, setScreen] = useState('home'); // 'home' | 'people' | 'settings'
   const [notifOK, setNotifOK] = useState(true);
+  const [pushOn, setPushOn] = useState(false); // true when this phone has a push token
   const [tab, setTab] = useState('todo');
   const [editing, setEditing] = useState(null);
   const [checking, setChecking] = useState(false);
@@ -666,6 +668,23 @@ export default function App() {
     }
   }, [meId]);
 
+  // Register this phone's push token in every shared list so partners can reach it instantly.
+  const settingsKey = settings && settings.meId
+    ? settings.meId + '|' + [settings.selfSpace].concat((settings.pairs || []).map((p) => p.space)).join(',')
+    : '';
+  useEffect(() => {
+    if (!settingsKey) return undefined;
+    let active = true;
+    registerPush(settingsRef.current)
+      .then((tok) => {
+        if (active) setPushOn(!!tok);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [settingsKey]);
+
   // Tell the creator when the assignee ticks a checklist item or completes the task.
   // The seen state is shared with the background task so nothing is missed or sent twice.
   useEffect(() => {
@@ -690,12 +709,13 @@ export default function App() {
       const next = snapshotTasks(list);
       seenRef.current = next;
       saveSeen(next);
-      events.forEach((ev) => notifyNow(ev.title, ev.body));
+      // With push on, the assignee's phone sends the instant push. Skip the local copy.
+      if (!pushOn) events.forEach((ev) => notifyNow(ev.title, ev.body));
     })();
     return () => {
       active = false;
     };
-  }, [tasks, status, meId]);
+  }, [tasks, status, meId, pushOn]);
 
   // Receive an invitation link (first open or while the app runs).
   useEffect(() => {
@@ -933,9 +953,18 @@ export default function App() {
       <TouchableOpacity style={s.card} activeOpacity={0.85} onPress={() => setEditing(t)}>
         <View style={s.cardTop}>
           <TouchableOpacity
-            onPress={() => {
+            onPress={async () => {
               selfTapRef.current['t:' + (t.space || '') + ':' + t.id] = Date.now();
-              toggleTask(t).catch(showAlert);
+              try {
+                await toggleTask(t);
+                if (!done && t.createdById !== meId) {
+                  sendPush(t.space, t.createdById, `${t.assignee || settings.me} completed the task`, t.title || '', {
+                    taskId: t.id,
+                  }).catch(() => {});
+                }
+              } catch (e) {
+                showAlert(e);
+              }
             }}
             style={[s.check, done && s.checkOn]}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
@@ -967,9 +996,24 @@ export default function App() {
             <TouchableOpacity
               key={it.id}
               style={s.subRow}
-              onPress={() => {
+              onPress={async () => {
                 selfTapRef.current['i:' + (t.space || '') + ':' + t.id + ':' + it.id] = Date.now();
-                toggleItem(t, it).catch(showAlert);
+                try {
+                  await toggleItem(t, it);
+                  if (!d && t.createdById !== meId) {
+                    const all = t.items || [];
+                    const doneCount = all.filter((x) => x.id === it.id || itemDone(t, x)).length;
+                    sendPush(
+                      t.space,
+                      t.createdById,
+                      `${t.assignee || settings.me} checked an item`,
+                      `${t.title}: ${it.text} (${doneCount}/${all.length})`,
+                      { taskId: t.id }
+                    ).catch(() => {});
+                  }
+                } catch (e) {
+                  showAlert(e);
+                }
               }}
             >
               <View style={[s.subCheck, d && s.checkOn]}>{d ? <Text style={s.subMark}>✓</Text> : null}</View>

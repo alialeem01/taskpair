@@ -7,6 +7,7 @@ import * as BackgroundTask from 'expo-background-task';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from './firebase';
 import { notifyNow } from './notifications';
+import { getSavedPushToken, pushConfigured } from './push';
 import { isDoneNow, itemDone } from './helpers';
 
 const SETTINGS_KEY = 'tp_settings_v2';
@@ -96,8 +97,12 @@ export async function runBackgroundCheck() {
   }
   const prev = await loadSeen();
   const events = findCheckEvents(prev, tasks, settings.meId, null);
-  for (const ev of events) {
-    await notifyNow(ev.title, ev.body);
+  // With push on, the assignee phone sends the instant push. Only update the saved state.
+  const hasPush = pushConfigured() && !!(await getSavedPushToken());
+  if (!hasPush) {
+    for (const ev of events) {
+      await notifyNow(ev.title, ev.body);
+    }
   }
   await saveSeen(snapshotTasks(tasks));
   return events;
