@@ -14,27 +14,32 @@ import {
   Linking,
   ActivityIndicator,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
-import { collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
-import { db } from './firebase';
 import { setupNotifications, syncReminders, notifyNow, scheduleTest } from './notifications';
 import {
-  REPEATS,
-  norm,
-  uid,
-  randomCode,
-  isDoneNow,
-  itemDone,
-  fmt,
-  withTimeout,
-} from './helpers';
+  loadSettings,
+  saveSettings,
+  newSettings,
+  createInvite,
+  acceptInvite,
+  unpairSpace,
+  addTask,
+  editTask,
+  removeTask,
+  toggleTask,
+  toggleItem,
+  useSpaces,
+  applyMeta,
+  assigneeOptions,
+  selectViews,
+} from './pairs';
+import { buildInviteMessage, parseInvite } from './invite';
+import { REPEATS, uid, fmt, isDoneNow, itemDone } from './helpers';
 import appConfig from './app.json';
 
 const APP_VERSION = appConfig.expo.version;
 const UPDATE_REPO = 'alialeem01/taskpair';
-const SETTINGS_KEY = 'tp_settings_v1';
 const TOP = (StatusBar.currentHeight || 24) + 8;
 
 const TABS = [
@@ -81,6 +86,8 @@ function isNewer(a, b) {
   return false;
 }
 
+const errText = (e) => String(e && e.message ? e.message : e);
+
 // Liquid glass background used by every screen.
 function Backdrop() {
   return (
@@ -93,96 +100,208 @@ function Backdrop() {
   );
 }
 
-// ---------------------------------------------------------------- Settings
+// Bar with a Back button and a centered title.
+function ScreenBar({ title, onBack }) {
+  return (
+    <View style={[s.screenBar, { paddingTop: TOP }]}>
+      <TouchableOpacity style={s.backBtn} onPress={onBack} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+        <Text style={s.link}>Back</Text>
+      </TouchableOpacity>
+      <Text style={s.screenTitle}>{title}</Text>
+      <View style={s.backBtn} />
+    </View>
+  );
+}
 
-function SettingsScreen({ initial, onSave, onCancel }) {
-  const [me, setMe] = useState(initial ? initial.me : '');
-  const [partner, setPartner] = useState(initial ? initial.partner : '');
-  const [space, setSpace] = useState(initial ? initial.space : '');
+// ---------------------------------------------------------------- First run
+
+function FirstRunScreen({ onContinue }) {
+  const [name, setName] = useState('');
 
   function submit() {
-    const m = me.trim();
-    const p = partner.trim();
-    const c = space.trim();
-    if (!m || !p) {
-      Alert.alert('Names needed', "Enter your name and your partner's name.");
+    const n = name.trim();
+    if (!n) {
+      Alert.alert('Name needed', 'Enter your name.');
       return;
     }
-    if (norm(m) === norm(p)) {
-      Alert.alert('Names must differ', 'Your name and your partner\'s name cannot be the same.');
-      return;
-    }
-    if (!/^[A-Za-z0-9_-]{8,64}$/.test(c)) {
-      Alert.alert('Invalid space code', 'Use 8 to 64 letters, numbers, dashes or underscores.');
-      return;
-    }
-    onSave({ me: m, partner: p, space: c });
-  }
-
-  async function test() {
-    try {
-      const ok = await setupNotifications();
-      if (!ok) {
-        Alert.alert('Notifications are off', 'Allow notifications for TaskPair in system settings.');
-        return;
-      }
-      await scheduleTest();
-      Alert.alert('Test scheduled', 'A notification will arrive in about 10 seconds.');
-    } catch (e) {
-      Alert.alert('Test failed', String(e && e.message ? e.message : e));
-    }
+    onContinue(n);
   }
 
   return (
     <View style={s.root}>
       <Backdrop />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: TOP + 12, paddingBottom: 48, paddingHorizontal: 20 }}>
-      <Text style={s.h1}>Set up TaskPair</Text>
-      <Text style={s.help}>
-        Both phones must use the same space code. On the other phone, swap the two names: your
-        partner enters their own name first and yours second.
-      </Text>
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <ScrollView
+        contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={s.h1}>Welcome to TaskPair</Text>
+        <Text style={s.help}>
+          Shared lists and reminders for two or more people. Enter your name to start.
+        </Text>
 
-      <Text style={s.label}>Your name</Text>
-      <TextInput style={s.input} value={me} onChangeText={setMe} placeholder="e.g. Ali" />
+        <Text style={s.label}>Your name</Text>
+        <TextInput style={s.input} value={name} onChangeText={setName} placeholder="e.g. Ali" autoFocus />
 
-      <Text style={s.label}>Partner's name</Text>
-      <TextInput style={s.input} value={partner} onChangeText={setPartner} placeholder="e.g. Sara" />
-
-      <Text style={s.label}>Space code (shared secret)</Text>
-      <TextInput
-        style={s.input}
-        value={space}
-        onChangeText={setSpace}
-        autoCapitalize="none"
-        autoCorrect={false}
-        placeholder="8 to 64 letters or numbers"
-      />
-      <View style={s.row}>
-        <TouchableOpacity style={s.btnGhost} onPress={() => setSpace(randomCode())}>
-          <Text style={s.btnGhostText}>Generate code</Text>
+        <TouchableOpacity style={s.btnPrimary} onPress={submit}>
+          <Text style={s.btnPrimaryText}>Continue</Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          style={s.btnGhost}
-          onPress={() => {
-            if (space.trim()) Share.share({ message: `Join my TaskPair space. Code: ${space.trim()}` });
-          }}
-        >
-          <Text style={s.btnGhostText}>Share code</Text>
-        </TouchableOpacity>
-      </View>
+      </ScrollView>
+    </View>
+  );
+}
 
-      <TouchableOpacity style={s.btnPrimary} onPress={submit}>
-        <Text style={s.btnPrimaryText}>Save</Text>
-      </TouchableOpacity>
-      {onCancel ? (
-        <TouchableOpacity style={s.btnGhostWide} onPress={onCancel}>
-          <Text style={s.btnGhostText}>Cancel</Text>
+// ---------------------------------------------------------------- Invitation
+
+function AcceptScreen({ invite, settings, onAccept, onDecline }) {
+  const [name, setName] = useState('');
+  const needsName = !settings;
+
+  function accept() {
+    if (needsName && !name.trim()) {
+      Alert.alert('Name needed', 'Enter your name.');
+      return;
+    }
+    onAccept(name.trim());
+  }
+
+  return (
+    <View style={s.root}>
+      <Backdrop />
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <ScrollView
+        contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={s.h1}>Invitation</Text>
+        <Text style={s.help}>{invite.from} invited you to share tasks and reminders.</Text>
+
+        {needsName ? (
+          <>
+            <Text style={s.label}>Your name</Text>
+            <TextInput style={s.input} value={name} onChangeText={setName} placeholder="e.g. Sara" autoFocus />
+          </>
+        ) : (
+          <Text style={s.help}>You will appear as {settings.me}.</Text>
+        )}
+
+        <TouchableOpacity style={s.btnPrimary} onPress={accept}>
+          <Text style={s.btnPrimaryText}>Accept</Text>
         </TouchableOpacity>
-      ) : null}
-      <TouchableOpacity style={s.btnGhostWide} onPress={test}>
-        <Text style={s.btnGhostText}>Send test reminder (10 s)</Text>
-      </TouchableOpacity>
+        <TouchableOpacity style={s.btnGhostWide} onPress={onDecline}>
+          <Text style={s.btnGhostText}>Decline</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- People
+
+function PeopleScreen({ settings, onBack, onInvite, onShareAgain, onUnpair, onJoin }) {
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const pairs = settings.pairs || [];
+
+  function join() {
+    const p = parseInvite(pasteText);
+    if (!p) {
+      Alert.alert('Not a valid invitation', 'Paste the full link you received.');
+      return;
+    }
+    onJoin(p);
+  }
+
+  return (
+    <View style={s.root}>
+      <Backdrop />
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <ScreenBar title="People" onBack={onBack} />
+      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
+        <TouchableOpacity style={s.btnPrimary} onPress={onInvite}>
+          <Text style={s.btnPrimaryText}>Invite someone</Text>
+        </TouchableOpacity>
+        <Text style={s.help}>
+          Send the link to one person. They open it and tap Accept. You can join many people, and each
+          person has their own private list with you.
+        </Text>
+
+        <Text style={s.label}>Your people</Text>
+        {pairs.length === 0 ? (
+          <Text style={s.help}>Nobody yet. Tap Invite someone and send the link.</Text>
+        ) : (
+          pairs.map((p) => {
+            const pending = p.status === 'pending';
+            return (
+              <View key={p.space} style={s.pairRow}>
+                <Text style={s.pairName}>{p.name || (pending ? 'Invitation sent' : 'Partner')}</Text>
+                <Text style={s.meta}>{pending ? 'Waiting for them to accept' : 'Connected'}</Text>
+                <View style={[s.row, { marginTop: 10 }]}>
+                  {pending ? (
+                    <TouchableOpacity style={s.btnGhost} onPress={() => onShareAgain(p)}>
+                      <Text style={s.btnGhostText}>Share again</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity style={s.btnGhost} onPress={() => onUnpair(p)}>
+                    <Text style={s.btnGhostText}>{pending ? 'Cancel' : 'Unpair'}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })
+        )}
+
+        <Text style={s.label}>Have a link from someone?</Text>
+        {pasteOpen ? (
+          <>
+            <TextInput
+              style={s.input}
+              value={pasteText}
+              onChangeText={setPasteText}
+              placeholder="Paste the invitation link"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <TouchableOpacity style={s.btnGhost} onPress={join}>
+              <Text style={s.btnGhostText}>Join</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <TouchableOpacity onPress={() => setPasteOpen(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Text style={s.link}>Paste an invitation link</Text>
+          </TouchableOpacity>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- Settings
+
+function SettingsScreen({ settings, checking, onBack, onTest, onCheckUpdate }) {
+  return (
+    <View style={s.root}>
+      <Backdrop />
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <ScreenBar title="Settings" onBack={onBack} />
+      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 48 }}>
+        <Text style={s.label}>Account</Text>
+        <Text style={s.help}>Signed in as {settings.me}</Text>
+
+        <Text style={s.label}>Version</Text>
+        <Text style={s.help}>You have TaskPair v{APP_VERSION}.</Text>
+        <TouchableOpacity style={s.btnGhostWide} onPress={onCheckUpdate} disabled={checking}>
+          {checking ? (
+            <ActivityIndicator size="small" color={COLORS.primary} />
+          ) : (
+            <Text style={s.btnGhostText}>Check update</Text>
+          )}
+        </TouchableOpacity>
+
+        <Text style={s.label}>Notifications</Text>
+        <TouchableOpacity style={s.btnGhostWide} onPress={onTest}>
+          <Text style={s.btnGhostText}>Send test reminder (10 s)</Text>
+        </TouchableOpacity>
       </ScrollView>
     </View>
   );
@@ -190,88 +309,83 @@ function SettingsScreen({ initial, onSave, onCancel }) {
 
 // ---------------------------------------------------------------- Editor
 
-function Editor({ task, settings, space, onClose }) {
+function Editor({ task, settings, onClose }) {
   const isNew = !task.id;
-  const myKey = norm(settings.me);
-  const [title, setTitle] = useState(task.title || '');
-  const [notes, setNotes] = useState(task.notes || '');
+  const options = assigneeOptions(settings);
+  const defaultTarget = options.find((o) => o.key !== 'me') || options[0];
+  const [kind, setKind] = useState(
+    task.type || ((task.items || []).length ? 'checklist' : 'task')
+  );
+  const [text, setText] = useState(
+    [task.title, task.notes].filter((x) => x && String(x).trim()).join('\n')
+  );
   const [items, setItems] = useState(task.items || []);
   const [newItem, setNewItem] = useState('');
-  const [assignTo, setAssignTo] = useState(
-    task.assigneeKey ? (task.assigneeKey === myKey ? 'me' : 'partner') : 'partner'
-  );
+  const [assignKey, setAssignKey] = useState(defaultTarget ? defaultTarget.key : 'me');
   const [remindAt, setRemindAt] = useState(task.remindAt || null);
   const [repeat, setRepeat] = useState(task.repeat || 'none');
   const [saving, setSaving] = useState(false);
 
   function addItem() {
-    const text = newItem.trim();
-    if (!text) return;
-    setItems([...items, { id: uid(), text, done: false, doneAt: null }]);
+    const t = newItem.trim();
+    if (!t) return;
+    setItems([...items, { id: uid(), text: t, done: false, doneAt: null }]);
     setNewItem('');
   }
 
   async function save() {
-    const t = title.trim();
+    const t = text.trim();
     if (!t) {
-      Alert.alert('Title needed', 'Give the task a title.');
+      Alert.alert('Text needed', kind === 'checklist' ? 'Give the checklist a title.' : 'Type what needs doing.');
       return;
     }
     if (repeat !== 'none' && !remindAt) {
       Alert.alert('Pick a time', 'A repeating reminder needs a start date and time.');
       return;
     }
-    const toMe = assignTo === 'me';
-    const who = toMe ? settings.me : settings.partner;
-    const pending = newItem.trim()
-      ? [...items, { id: uid(), text: newItem.trim(), done: false, doneAt: null }]
-      : items;
-    const payload = {
+    const allItems = kind === 'checklist' ? items : [];
+    const pending =
+      kind === 'checklist' && newItem.trim()
+        ? [...allItems, { id: uid(), text: newItem.trim(), done: false, doneAt: null }]
+        : allItems;
+    const data = {
+      type: kind,
       title: t,
-      notes: notes.trim(),
+      notes: '',
       items: pending.map((i) => ({ id: i.id, text: i.text, done: !!i.done, doneAt: i.doneAt || null })),
-      assignee: who,
-      assigneeKey: norm(who),
       remindAt: remindAt || null,
       repeat,
-      updatedAt: Date.now(),
     };
     setSaving(true);
     try {
-      const col = collection(db, 'spaces', space, 'tasks');
+      let res;
       if (isNew) {
-        await withTimeout(
-          setDoc(doc(col), {
-            ...payload,
-            createdBy: settings.me,
-            createdByKey: myKey,
-            createdAt: Date.now(),
-            done: false,
-            doneAt: null,
-          })
-        );
+        const target = options.find((o) => o.key === assignKey) || options[0];
+        res = await addTask(settings, target, data);
       } else {
-        await withTimeout(updateDoc(doc(col, task.id), payload));
+        res = await editTask(task, data);
       }
+      if (res === 'timeout') throw new Error('No connection. Check the internet and try again.');
       onClose();
     } catch (e) {
       setSaving(false);
-      Alert.alert('Could not save', String(e && e.message ? e.message : e));
+      Alert.alert('Could not save', errText(e));
     }
   }
 
   function remove() {
-    Alert.alert('Delete task?', 'This removes it for both of you.', [
+    Alert.alert('Delete?', 'This removes it for both of you.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
           try {
-            await withTimeout(deleteDoc(doc(db, 'spaces', space, 'tasks', task.id)));
+            const res = await removeTask(task);
+            if (res === 'timeout') throw new Error('No connection. Check the internet and try again.');
             onClose();
           } catch (e) {
-            Alert.alert('Could not delete', String(e && e.message ? e.message : e));
+            Alert.alert('Could not delete', errText(e));
           }
         },
       },
@@ -283,70 +397,86 @@ function Editor({ task, settings, space, onClose }) {
       <View style={s.root}>
         <Backdrop />
         <View style={[s.editorBar, { paddingTop: TOP }]}>
-          <TouchableOpacity style={s.barLeft} onPress={onClose}>
-            <Text style={s.link}>Cancel</Text>
-          </TouchableOpacity>
-          <Text style={s.editorTitle}>{isNew ? 'New task' : 'Edit task'}</Text>
-          <TouchableOpacity style={s.barRight} onPress={save} disabled={saving}>
-            <Text style={[s.link, saving && { opacity: 0.4 }]}>Save</Text>
-          </TouchableOpacity>
+          <Text style={s.editorTitle}>{isNew ? 'New' : 'Edit'}</Text>
         </View>
 
         <ScrollView
-          contentContainerStyle={{ padding: 20, paddingBottom: 80 }}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 48 }}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={s.label}>Title</Text>
-          <TextInput style={s.input} value={title} onChangeText={setTitle} placeholder="What needs doing?" autoFocus />
-
-          <Text style={s.label}>Notes (optional)</Text>
-          <TextInput
-            style={[s.input, { minHeight: 70, textAlignVertical: 'top' }]}
-            value={notes}
-            onChangeText={setNotes}
-            multiline
-            placeholder="Add details if you want"
-          />
-
-          <Text style={s.label}>Assign to</Text>
-          <View style={s.row}>
+          <Text style={s.label}>Type</Text>
+          <View style={s.seg}>
             <TouchableOpacity
-              style={[s.chip, assignTo === 'me' && s.chipOn]}
-              onPress={() => setAssignTo('me')}
+              style={[s.segBtn, kind === 'task' && s.segOn]}
+              onPress={() => setKind('task')}
             >
-              <Text style={[s.chipText, assignTo === 'me' && s.chipTextOn]}>Me ({settings.me})</Text>
+              <Text style={[s.segText, kind === 'task' && s.segTextOn]}>Task</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[s.chip, assignTo === 'partner' && s.chipOn]}
-              onPress={() => setAssignTo('partner')}
+              style={[s.segBtn, kind === 'checklist' && s.segOn]}
+              onPress={() => setKind('checklist')}
             >
-              <Text style={[s.chipText, assignTo === 'partner' && s.chipTextOn]}>{settings.partner}</Text>
+              <Text style={[s.segText, kind === 'checklist' && s.segTextOn]}>Checklist</Text>
             </TouchableOpacity>
           </View>
+          <Text style={s.help}>
+            {kind === 'task' ? 'One simple thing to do.' : 'A title and a list of check points.'}
+          </Text>
 
-          <Text style={s.label}>Checklist</Text>
-          {items.map((it) => (
-            <View key={it.id} style={s.itemRow}>
-              <View style={s.subCheck} />
-              <Text style={[s.itemText, { marginLeft: 10 }]}>{it.text}</Text>
-              <TouchableOpacity
-                onPress={() => setItems(items.filter((x) => x.id !== it.id))}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Text style={s.remove}>Remove</Text>
-              </TouchableOpacity>
-            </View>
-          ))}
+          <Text style={s.label}>{kind === 'checklist' ? 'Title' : 'Task'}</Text>
           <TextInput
-            style={s.input}
-            value={newItem}
-            onChangeText={setNewItem}
-            placeholder="Add item, then press Enter"
-            onSubmitEditing={addItem}
-            submitBehavior="submit"
-            returnKeyType="done"
+            style={[s.input, { minHeight: 52 }]}
+            value={text}
+            onChangeText={setText}
+            multiline
+            placeholder={kind === 'checklist' ? 'Name of the checklist' : 'What needs doing?'}
+            autoFocus
           />
-          <Text style={s.help}>Type an item and press Enter. Each item becomes a check point.</Text>
+
+          {kind === 'checklist' ? (
+            <>
+              <Text style={s.label}>Check points</Text>
+              {items.map((it) => (
+                <View key={it.id} style={s.itemRow}>
+                  <View style={s.subCheck} />
+                  <Text style={[s.itemText, { marginLeft: 10 }]}>{it.text}</Text>
+                  <TouchableOpacity
+                    onPress={() => setItems(items.filter((x) => x.id !== it.id))}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  >
+                    <Text style={s.remove}>Remove</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+              <TextInput
+                style={s.input}
+                value={newItem}
+                onChangeText={setNewItem}
+                placeholder="Add item, then press Enter"
+                onSubmitEditing={addItem}
+                submitBehavior="submit"
+                returnKeyType="done"
+              />
+              <Text style={s.help}>Type an item and press Enter to add it.</Text>
+            </>
+          ) : null}
+
+          <Text style={s.label}>Assign to</Text>
+          {isNew ? (
+            <View style={s.row}>
+              {options.map((o) => (
+                <TouchableOpacity
+                  key={o.key}
+                  style={[s.chip, assignKey === o.key && s.chipOn]}
+                  onPress={() => setAssignKey(o.key)}
+                >
+                  <Text style={[s.chipText, assignKey === o.key && s.chipTextOn]}>{o.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : (
+            <Text style={s.help}>Assigned to {task.assignee}</Text>
+          )}
 
           <Text style={s.label}>Reminder (optional)</Text>
           <View style={s.row}>
@@ -388,9 +518,20 @@ function Editor({ task, settings, space, onClose }) {
 
           {!isNew ? (
             <TouchableOpacity style={s.btnDanger} onPress={remove}>
-              <Text style={s.btnDangerText}>Delete task</Text>
+              <Text style={s.btnDangerText}>Delete</Text>
             </TouchableOpacity>
           ) : null}
+
+          <TouchableOpacity
+            style={[s.btnPrimary, saving && { opacity: 0.5 }]}
+            onPress={save}
+            disabled={saving}
+          >
+            <Text style={s.btnPrimaryText}>Save</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={s.btnGhostWide} onPress={onClose}>
+            <Text style={s.btnGhostText}>Cancel</Text>
+          </TouchableOpacity>
         </ScrollView>
       </View>
     </Modal>
@@ -400,122 +541,143 @@ function Editor({ task, settings, space, onClose }) {
 // ---------------------------------------------------------------- App
 
 export default function App() {
-  const [settings, setSettings] = useState(undefined); // undefined = loading, null = not set up
-  const [showSettings, setShowSettings] = useState(false);
-  const [tasks, setTasks] = useState([]);
-  const [status, setStatus] = useState('connecting');
-  const [errMsg, setErrMsg] = useState('');
+  const [settings, setSettings] = useState(undefined); // undefined = loading, null = first run
+  const settingsRef = useRef(null);
+  const [invite, setInvite] = useState(null); // { space, from } or null
+  const [screen, setScreen] = useState('home'); // 'home' | 'people' | 'settings'
   const [notifOK, setNotifOK] = useState(true);
   const [tab, setTab] = useState('todo');
   const [editing, setEditing] = useState(null);
   const [checking, setChecking] = useState(false);
-  const firstLoad = useRef(true);
 
-  const myKey = settings ? norm(settings.me) : '';
-  const space = settings ? settings.space : '';
+  async function persist(next) {
+    settingsRef.current = next;
+    setSettings(next);
+    await saveSettings(next);
+  }
 
-  // Load saved settings once.
   useEffect(() => {
-    (async () => {
-      try {
-        const raw = await AsyncStorage.getItem(SETTINGS_KEY);
-        setSettings(raw ? JSON.parse(raw) : null);
-      } catch (e) {
-        setSettings(null);
-      }
-    })();
+    loadSettings().then((s) => {
+      settingsRef.current = s;
+      setSettings(s);
+    });
   }, []);
 
-  // Notification permission and channel.
-  useEffect(() => {
-    if (!space) return;
-    setupNotifications()
-      .then(setNotifOK)
-      .catch(() => setNotifOK(false));
-  }, [space]);
-
-  // Live subscription to the shared task list.
-  useEffect(() => {
-    if (!space) return undefined;
-    firstLoad.current = true;
-    setStatus('connecting');
-    setErrMsg('');
-    const col = collection(db, 'spaces', space, 'tasks');
-    const unsub = onSnapshot(
-      col,
-      (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        setTasks(list);
-        setStatus('ok');
-        if (!firstLoad.current) {
-          snap.docChanges().forEach((ch) => {
-            if (ch.type !== 'added' || ch.doc.metadata.hasPendingWrites) return;
-            const t = ch.doc.data();
-            if (t.assigneeKey === myKey && t.createdByKey !== myKey) {
-              notifyNow(`New task from ${t.createdBy}`, t.title || '');
-            }
-          });
-        }
-        firstLoad.current = false;
-      },
-      (err) => {
-        setStatus('error');
-        setErrMsg(String(err && err.message ? err.message : err));
-      }
-    );
-    return () => unsub();
-  }, [space, myKey]);
-
-  // Re-create this phone's reminders whenever the list changes.
-  useEffect(() => {
-    if (status === 'ok' && myKey) syncReminders(tasks, myKey);
-  }, [tasks, status, myKey]);
-
-  const sorted = useMemo(() => {
-    const byTime = (a, b) => {
-      const ar = a.remindAt || Infinity;
-      const br = b.remindAt || Infinity;
-      if (ar !== br) return ar - br;
-      return (a.createdAt || 0) - (b.createdAt || 0);
-    };
-    const todo = tasks.filter((t) => t.assigneeKey === myKey && !isDoneNow(t)).sort(byTime);
-    const sent = tasks
-      .filter((t) => t.createdByKey === myKey && t.assigneeKey !== myKey && !isDoneNow(t))
-      .sort(byTime);
-    const done = tasks
-      .filter((t) => isDoneNow(t))
-      .sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-    return { todo, sent, done };
-  }, [tasks, myKey]);
-
-  function toggleTask(t) {
-    const now = Date.now();
-    updateDoc(doc(db, 'spaces', space, 'tasks', t.id), {
-      done: !isDoneNow(t),
-      doneAt: now,
-      updatedAt: now,
-    }).catch((e) => Alert.alert('Could not update', String(e && e.message ? e.message : e)));
-  }
-
-  function toggleItem(t, it) {
-    const now = Date.now();
-    const next = (t.items || []).map((x) =>
-      x.id === it.id ? { ...x, done: !itemDone(t, x), doneAt: now } : x
-    );
-    updateDoc(doc(db, 'spaces', space, 'tasks', t.id), { items: next, updatedAt: now }).catch((e) =>
-      Alert.alert('Could not update', String(e && e.message ? e.message : e))
-    );
-  }
-
-  async function saveSettings(next) {
-    try {
-      await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-    } catch (e) {
-      // Continue even if storage fails; the settings just will not persist.
+  function handleMeta(space, meta) {
+    const cur = settingsRef.current;
+    if (!cur) return;
+    const r = applyMeta(cur, space, meta);
+    if (!r.changed) return;
+    persist(r.settings);
+    if (r.event && r.event.type === 'joined') {
+      notifyNow(r.event.name + ' joined', 'You are now connected.');
     }
-    setTasks([]);
-    setSettings(next);
-    setShowSettings(false);
+    if (r.event && r.event.type === 'unpaired') {
+      notifyNow(r.event.name + ' ended the pairing', 'Shared tasks with them are no longer shown.');
+    }
+  }
+
+  function handleNewTask(t) {
+    const cur = settingsRef.current;
+    if (cur && t.assigneeId === cur.meId && t.createdById !== cur.meId) {
+      notifyNow('New task from ' + t.createdBy, t.title || '');
+    }
+  }
+
+  const { tasks, status, error } = useSpaces(settings || null, handleMeta, handleNewTask);
+
+  const meId = settings ? settings.meId : '';
+  const views = useMemo(() => selectViews(tasks, meId), [tasks, meId]);
+
+  useEffect(() => {
+    if (status === 'ok' && meId) syncReminders(tasks, meId);
+  }, [tasks, status, meId]);
+
+  useEffect(() => {
+    if (meId) setupNotifications().then(setNotifOK).catch(() => setNotifOK(false));
+  }, [meId]);
+
+  // Receive an invitation link (first open or while the app runs).
+  useEffect(() => {
+    let active = true;
+    Linking.getInitialURL()
+      .then((u) => {
+        const p = parseInvite(u);
+        if (active && p) setInvite(p);
+      })
+      .catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      const p = parseInvite(url);
+      if (p) setInvite(p);
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, []);
+
+  async function inviteSomeone() {
+    try {
+      const next = await createInvite(settingsRef.current);
+      await persist(next);
+      const pair = next.pairs[next.pairs.length - 1];
+      await Share.share({ message: buildInviteMessage(pair.space, next.me) });
+    } catch (e) {
+      Alert.alert('Could not create the invitation', errText(e));
+    }
+  }
+
+  async function shareAgain(pair) {
+    try {
+      await Share.share({ message: buildInviteMessage(pair.space, settingsRef.current.me) });
+    } catch (e) {}
+  }
+
+  function confirmUnpair(pair) {
+    const pending = pair.status === 'pending';
+    Alert.alert(
+      pending ? 'Cancel invitation?' : 'Unpair from ' + pair.name + '?',
+      pending
+        ? 'The invitation link will stop working.'
+        : 'You will both stop seeing the tasks you share. You can invite each other again later.',
+      [
+        { text: 'Keep', style: 'cancel' },
+        {
+          text: pending ? 'Cancel invitation' : 'Unpair',
+          style: 'destructive',
+          onPress: async () => {
+            const next = await unpairSpace(settingsRef.current, pair.space);
+            await persist(next);
+          },
+        },
+      ]
+    );
+  }
+
+  async function acceptCurrentInvite(nameIfNew) {
+    try {
+      let cur = settingsRef.current;
+      if (!cur) cur = newSettings(nameIfNew);
+      const next = await acceptInvite(cur, invite);
+      await persist(next);
+      setInvite(null);
+    } catch (e) {
+      Alert.alert('Could not join', errText(e));
+    }
+  }
+
+  async function test() {
+    try {
+      const ok = await setupNotifications();
+      if (!ok) {
+        Alert.alert('Notifications are off', 'Allow notifications for TaskPair in system settings.');
+        return;
+      }
+      await scheduleTest();
+      Alert.alert('Test scheduled', 'A notification will arrive in about 10 seconds.');
+    } catch (e) {
+      Alert.alert('Test failed', errText(e));
+    }
   }
 
   // Ask the update channel (GitHub releases) for the latest version.
@@ -568,17 +730,51 @@ export default function App() {
     );
   }
 
-  if (settings === null || showSettings) {
+  if (invite) {
     return (
-      <SettingsScreen
-        initial={settings}
-        onSave={saveSettings}
-        onCancel={settings ? () => setShowSettings(false) : null}
+      <AcceptScreen
+        invite={invite}
+        settings={settings}
+        onAccept={acceptCurrentInvite}
+        onDecline={() => setInvite(null)}
       />
     );
   }
 
-  const list = sorted[tab];
+  if (settings === null) {
+    return <FirstRunScreen onContinue={(name) => persist(newSettings(name))} />;
+  }
+
+  if (screen === 'people') {
+    return (
+      <PeopleScreen
+        settings={settings}
+        onBack={() => setScreen('home')}
+        onInvite={inviteSomeone}
+        onShareAgain={shareAgain}
+        onUnpair={confirmUnpair}
+        onJoin={(p) => {
+          setScreen('home');
+          setInvite(p);
+        }}
+      />
+    );
+  }
+
+  if (screen === 'settings') {
+    return (
+      <SettingsScreen
+        settings={settings}
+        checking={checking}
+        onBack={() => setScreen('home')}
+        onTest={test}
+        onCheckUpdate={checkUpdate}
+      />
+    );
+  }
+
+  const list = views[tab];
+  const showAlert = (e) => Alert.alert('Could not update', errText(e));
 
   const renderTask = ({ item: t }) => {
     const done = isDoneNow(t);
@@ -588,7 +784,7 @@ export default function App() {
       <TouchableOpacity style={s.card} activeOpacity={0.85} onPress={() => setEditing(t)}>
         <View style={s.cardTop}>
           <TouchableOpacity
-            onPress={() => toggleTask(t)}
+            onPress={() => toggleTask(t).catch(showAlert)}
             style={[s.check, done && s.checkOn]}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
@@ -616,7 +812,7 @@ export default function App() {
         {items.map((it) => {
           const d = itemDone(t, it);
           return (
-            <TouchableOpacity key={it.id} style={s.subRow} onPress={() => toggleItem(t, it)}>
+            <TouchableOpacity key={it.id} style={s.subRow} onPress={() => toggleItem(t, it).catch(showAlert)}>
               <View style={[s.subCheck, d && s.checkOn]}>{d ? <Text style={s.subMark}>✓</Text> : null}</View>
               <Text style={[s.subText, d && s.strike]}>{it.text}</Text>
             </TouchableOpacity>
@@ -634,29 +830,32 @@ export default function App() {
         <View style={{ flex: 1 }}>
           <Text style={s.brand}>TaskPair</Text>
           <Text style={s.headerSub} numberOfLines={1}>
-            {settings.me} + {settings.partner}  ·  v{APP_VERSION}
+            {settings.me}  ·  v{APP_VERSION}
           </Text>
+          <TouchableOpacity
+            style={s.updateLink}
+            onPress={checkUpdate}
+            disabled={checking}
+            accessibilityLabel="Check for updates"
+          >
+            {checking ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <Text style={s.updateBtnText}>Check update</Text>
+            )}
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity
-          style={s.updateBtn}
-          onPress={checkUpdate}
-          disabled={checking}
-          accessibilityLabel="Check for updates"
-        >
-          {checking ? (
-            <ActivityIndicator size="small" color={COLORS.primary} />
-          ) : (
-            <Text style={s.updateBtnText}>Check update</Text>
-          )}
+        <TouchableOpacity style={s.pillBtn} onPress={() => setScreen('people')}>
+          <Text style={s.pillBtnText}>People</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={s.settingsBtn} onPress={() => setShowSettings(true)}>
+        <TouchableOpacity style={s.settingsBtn} onPress={() => setScreen('settings')}>
           <Text style={s.settingsBtnText}>Settings</Text>
         </TouchableOpacity>
       </View>
 
       {status === 'error' ? (
         <View style={s.bannerBad}>
-          <Text style={s.bannerText}>Cannot reach the shared list. {errMsg}</Text>
+          <Text style={s.bannerText}>Cannot reach the shared list. {error}</Text>
         </View>
       ) : null}
       {status === 'connecting' ? (
@@ -674,7 +873,7 @@ export default function App() {
         {TABS.map((t) => (
           <TouchableOpacity key={t.key} style={[s.tab, tab === t.key && s.tabOn]} onPress={() => setTab(t.key)}>
             <Text style={[s.tabText, tab === t.key && s.tabTextOn]}>
-              {t.label} ({sorted[t.key].length})
+              {t.label} ({views[t.key].length})
             </Text>
           </TouchableOpacity>
         ))}
@@ -690,7 +889,7 @@ export default function App() {
             {tab === 'todo'
               ? 'Nothing assigned to you.'
               : tab === 'sent'
-              ? 'Nothing waiting on your partner.'
+              ? 'Nothing waiting on someone else.'
               : 'No completed tasks yet.'}
           </Text>
         }
@@ -703,7 +902,7 @@ export default function App() {
           end={{ x: 1, y: 1 }}
           style={s.fabGrad}
         >
-          <Text style={s.fabText}>+ New task</Text>
+          <Text style={s.fabText}>+ New</Text>
         </LinearGradient>
       </TouchableOpacity>
 
@@ -712,7 +911,6 @@ export default function App() {
           key={editing.id || 'new'}
           task={editing}
           settings={settings}
-          space={space}
           onClose={() => setEditing(null)}
         />
       ) : null}
@@ -762,19 +960,30 @@ const s = StyleSheet.create({
   },
   brand: { fontSize: 26, fontWeight: '800', color: COLORS.text, letterSpacing: 0.2 },
   headerSub: { fontSize: 12, color: COLORS.muted, marginTop: 3, fontWeight: '500' },
-  updateBtn: {
+  updateLink: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderColor: COLORS.glassLine,
+    backgroundColor: 'rgba(255,255,255,0.5)',
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    marginTop: 6,
+    minWidth: 78,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  updateBtnText: { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  pillBtn: {
     borderWidth: 1,
     borderColor: COLORS.glassLine,
     backgroundColor: 'rgba(255,255,255,0.6)',
     borderRadius: 18,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
     marginRight: 8,
-    minWidth: 86,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  updateBtnText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
+  pillBtnText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
   settingsBtn: {
     backgroundColor: 'rgba(91,92,230,0.9)',
     borderRadius: 18,
@@ -793,7 +1002,7 @@ const s = StyleSheet.create({
     color: COLORS.primaryDark,
     letterSpacing: 0.6,
     textTransform: 'uppercase',
-    marginTop: 18,
+    marginTop: 16,
     marginBottom: 6,
   },
   input: {
@@ -817,9 +1026,44 @@ const s = StyleSheet.create({
     borderColor: COLORS.glassLine,
     backgroundColor: 'rgba(255,255,255,0.55)',
   },
-  chipOn: { backgroundColor: 'rgba(91,92,230,0.92)', borderColor: 'rgba(255,255,255,0.4)' },
+  chipOn: {
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderColor: COLORS.primary,
+    borderWidth: 2,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
   chipText: { color: COLORS.text, fontSize: 14 },
-  chipTextOn: { color: '#FFFFFF', fontWeight: '700' },
+  chipTextOn: { color: COLORS.primary, fontWeight: '700' },
+  seg: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(255,255,255,0.38)',
+    borderRadius: 20,
+    padding: 5,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.8)',
+    marginTop: 6,
+  },
+  segBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  segOn: {
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderColor: COLORS.primary,
+    elevation: 2,
+    shadowColor: '#3B3FA8',
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  segText: { fontSize: 15, color: COLORS.muted, fontWeight: '600' },
+  segTextOn: { color: COLORS.primary, fontWeight: '800' },
   btnPrimary: {
     backgroundColor: 'rgba(91,92,230,0.92)',
     borderRadius: 16,
@@ -835,13 +1079,6 @@ const s = StyleSheet.create({
     elevation: 4,
   },
   btnPrimaryText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
-  btnSmall: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 12,
-    paddingHorizontal: 18,
-    paddingVertical: 13,
-    marginLeft: 8,
-  },
   btnGhost: {
     borderWidth: 1,
     borderColor: COLORS.glassLine,
@@ -867,7 +1104,7 @@ const s = StyleSheet.create({
     borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
-    marginTop: 32,
+    marginTop: 24,
   },
   btnDangerText: { color: COLORS.danger, fontSize: 16, fontWeight: '700' },
   banner: { backgroundColor: COLORS.warn, paddingHorizontal: 20, paddingVertical: 10 },
@@ -959,10 +1196,30 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   fabText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', letterSpacing: 0.3 },
-  editorBar: {
+  screenBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.9)',
+  },
+  backBtn: { width: 60, alignItems: 'flex-start' },
+  screenTitle: { flex: 1, fontSize: 17, fontWeight: '800', color: COLORS.text, textAlign: 'center' },
+  pairRow: {
+    backgroundColor: COLORS.card,
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: COLORS.glassLine,
+    ...SHADOW,
+  },
+  pairName: { fontSize: 17, fontWeight: '700', color: COLORS.text },
+  editorBar: {
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 20,
     paddingBottom: 14,
     backgroundColor: 'rgba(255,255,255,0.55)',
@@ -970,8 +1227,6 @@ const s = StyleSheet.create({
     borderBottomColor: 'rgba(255,255,255,0.9)',
   },
   editorTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text, textAlign: 'center' },
-  barLeft: { flex: 1, alignItems: 'flex-start' },
-  barRight: { flex: 1, alignItems: 'flex-end' },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',

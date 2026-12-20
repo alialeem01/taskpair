@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TaskPair invitation</title>
+<style>
+  :root { --bg:#EEF2FF; --card:#FFFFFF; --fg:#1B2330; --muted:#667085; --accent:#4F5BD5; --line:#DDE2F0; --warn:#FFF4D6; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#12151F; --card:#1B2030; --fg:#EEF1F8; --muted:#9AA3B8; --accent:#8C96FF; --line:#2B3250; --warn:#3A3220; }
+  }
+  [hidden] { display:none !important; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding:16px; box-sizing:border-box; }
+  main { width:100%; max-width:420px; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:24px; box-sizing:border-box; }
+  h1 { font-size:22px; margin:0 0 8px; }
+  p { margin:8px 0; }
+  .muted { color:var(--muted); font-size:14px; }
+  .btn { display:block; text-align:center; background:var(--accent); color:#fff; text-decoration:none; font-weight:600; border-radius:12px; padding:14px; margin-top:16px; }
+  .btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  .notice { background:var(--warn); border-radius:10px; padding:10px 12px; font-size:14px; margin-top:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TaskPair invitation</h1>
+  <p id="msg">Checking invitation...</p>
+
+  <div id="box" hidden>
+    <div id="install-note" class="notice" hidden>
+      TaskPair does not seem to be installed yet. Download and install it, then come back and tap this same invitation link again.
+    </div>
+    <a id="open" class="btn" href="#">Open in TaskPair</a>
+    <a id="dl" class="btn ghost" href="#">Download the app</a>
+    <p class="muted">Does the button do nothing? Open this page in Chrome, or <a id="direct" href="#">try this link</a>.</p>
+    <p class="muted">Still not working? Copy this page's address, open TaskPair, go to People and choose Paste an invitation link.</p>
+  </div>
+</main>
+
+<script>
+(function () {
+  var APK = 'https://github.com/alialeem01/taskpair/releases/latest/download/app-release.apk';
+  var q = new URLSearchParams(location.search);
+  var c = (q.get('c') || '').trim();
+  var f = (q.get('f') || '').trim();
+  var ok = /^[A-Za-z0-9_-]{8,64}$/.test(c) && f && f.length <= 40;
+
+  var msg = document.getElementById('msg');
+  var box = document.getElementById('box');
+  if (!ok) {
+    msg.textContent = 'This invitation link is not valid. Ask for a new one.';
+    return;
+  }
+
+  msg.textContent = f + ' invited you to share tasks and reminders in TaskPair.';
+  var qs = 'c=' + encodeURIComponent(c) + '&f=' + encodeURIComponent(f);
+  var back = location.origin + location.pathname + '?' + qs + '&install=1';
+
+  document.getElementById('open').href =
+    'intent://join?' + qs + '#Intent;scheme=taskpair;package=com.taskpair.app;S.browser_fallback_url=' +
+    encodeURIComponent(back) + ';end';
+  document.getElementById('direct').href = 'taskpair://join?' + qs;
+  document.getElementById('dl').href = APK;
+  if (q.get('install') === '1') document.getElementById('install-note').hidden = false;
+  box.hidden = false;
+})();
+</script>
+</body>
+</html>

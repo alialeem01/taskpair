@@ -40,11 +40,11 @@ export async function setupNotifications() {
   return status === 'granted';
 }
 
-async function doSync(tasks, myKey) {
+async function doSync(tasks, myId) {
   await Notifications.cancelAllScheduledNotificationsAsync();
   const now = Date.now();
   for (const t of tasks) {
-    if (!t.remindAt || t.assigneeKey !== myKey) continue;
+    if (!t.remindAt || t.assigneeId !== myId) continue;
     const repeat = t.repeat || 'none';
     if (repeat === 'none' && (t.done || t.remindAt <= now)) continue;
 
@@ -76,8 +76,8 @@ async function doSync(tasks, myKey) {
 
 // Calls run one after another so two syncs never overlap and duplicate alarms.
 let chain = Promise.resolve();
-export function syncReminders(tasks, myKey) {
-  chain = chain.then(() => doSync(tasks, myKey)).catch(() => {});
+export function syncReminders(tasks, myId) {
+  chain = chain.then(() => doSync(tasks, myId)).catch(() => {});
   return chain;
 }
 
