@@ -1,5 +1,7 @@
 import { registerRootComponent } from 'expo';
 
+// Registers the background item-check task before the app starts.
+import './backgroundSync';
 import App from './App';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);

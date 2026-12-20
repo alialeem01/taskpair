@@ -37,6 +37,13 @@ import {
   selectViews,
 } from './pairs';
 import { buildInviteMessage, parseInvite } from './invite';
+import {
+  registerBackgroundSync,
+  loadSeen,
+  saveSeen,
+  snapshotTasks,
+  findCheckEvents,
+} from './backgroundSync';
 import { REPEATS, uid, fmt, isDoneNow, itemDone } from './helpers';
 import appConfig from './app.json';
 
@@ -653,60 +660,41 @@ export default function App() {
   }, [tasks, status, meId]);
 
   useEffect(() => {
-    if (meId) setupNotifications().then(setNotifOK).catch(() => setNotifOK(false));
+    if (meId) {
+      setupNotifications().then(setNotifOK).catch(() => setNotifOK(false));
+      registerBackgroundSync().catch(() => {});
+    }
   }, [meId]);
 
   // Tell the creator when the assignee ticks a checklist item or completes the task.
+  // The seen state is shared with the background task so nothing is missed or sent twice.
   useEffect(() => {
-    if (status !== 'ok' || !meId) {
-      seenRef.current = null;
-      return;
-    }
-    const now = Date.now();
-    const tookSelfTap = (k) => {
-      const ts = selfTapRef.current[k];
-      if (ts && now - ts < 60000) {
-        delete selfTapRef.current[k];
-        return true;
+    if (status !== 'ok' || !meId) return undefined;
+    let active = true;
+    const list = tasks;
+    (async () => {
+      let prev = seenRef.current;
+      if (prev === null) {
+        prev = await loadSeen();
+        if (!active) return;
       }
-      return false;
+      const tookSelfTap = (k) => {
+        const ts = selfTapRef.current[k];
+        if (ts && Date.now() - ts < 60000) {
+          delete selfTapRef.current[k];
+          return true;
+        }
+        return false;
+      };
+      const events = findCheckEvents(prev, list, meId, tookSelfTap);
+      const next = snapshotTasks(list);
+      seenRef.current = next;
+      saveSeen(next);
+      events.forEach((ev) => notifyNow(ev.title, ev.body));
+    })();
+    return () => {
+      active = false;
     };
-    const prev = seenRef.current;
-    const next = {};
-    tasks.forEach((t) => {
-      const key = (t.space || '') + ':' + t.id;
-      const items = {};
-      (t.items || []).forEach((it) => {
-        if (itemDone(t, it)) items[it.id] = true;
-      });
-      next[key] = { done: isDoneNow(t), items };
-    });
-    if (prev) {
-      tasks.forEach((t) => {
-        if (t.createdById !== meId || t.assigneeId === meId) return;
-        const key = (t.space || '') + ':' + t.id;
-        const before = prev[key];
-        const after = next[key];
-        if (!before || !after) return;
-        const all = t.items || [];
-        const newly = all.filter(
-          (it) => after.items[it.id] && !before.items[it.id] && !tookSelfTap('i:' + key + ':' + it.id)
-        );
-        if (newly.length) {
-          const doneCount = all.filter((it) => after.items[it.id]).length;
-          const who = t.assignee || 'Someone';
-          const body =
-            newly.length === 1
-              ? `${t.title}: ${newly[0].text} (${doneCount}/${all.length})`
-              : `${t.title}: ${newly.length} items checked (${doneCount}/${all.length})`;
-          notifyNow(`${who} checked ${newly.length === 1 ? 'an item' : 'items'}`, body);
-        }
-        if (after.done && !before.done && !tookSelfTap('t:' + key)) {
-          notifyNow(`${t.assignee || 'Someone'} completed the task`, t.title || '');
-        }
-      });
-    }
-    seenRef.current = next;
   }, [tasks, status, meId]);
 
   // Receive an invitation link (first open or while the app runs).

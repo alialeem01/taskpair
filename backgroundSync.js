@@ -1,0 +1,127 @@
+// Background sync: checks shared lists on a schedule and tells the creator
+// when the assignee ticks a checklist item or completes a task.
+// Runs in a headless task (expo-background-task) when the app is closed.
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as TaskManager from 'expo-task-manager';
+import * as BackgroundTask from 'expo-background-task';
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from './firebase';
+import { notifyNow } from './notifications';
+import { isDoneNow, itemDone } from './helpers';
+
+const SETTINGS_KEY = 'tp_settings_v2';
+const SEEN_KEY = 'tp_seen_v1';
+export const BACKGROUND_TASK = 'duodo-item-check';
+
+// Snapshot of which tasks and items are done, keyed by space:taskId.
+export function snapshotTasks(tasks) {
+  const out = {};
+  (tasks || []).forEach((t) => {
+    const key = (t.space || '') + ':' + t.id;
+    const items = {};
+    (t.items || []).forEach((it) => {
+      if (itemDone(t, it)) items[it.id] = true;
+    });
+    out[key] = { done: isDoneNow(t), items };
+  });
+  return out;
+}
+
+// Lists notifications for ticks that are new since the previous snapshot.
+// isSelfTap(key) lets the foreground screen skip ticks the user made here.
+export function findCheckEvents(prev, tasks, meId, isSelfTap) {
+  const events = [];
+  if (!prev || !meId) return events;
+  const next = snapshotTasks(tasks);
+  const selfTap = isSelfTap || (() => false);
+  (tasks || []).forEach((t) => {
+    if (t.createdById !== meId || t.assigneeId === meId) return;
+    const key = (t.space || '') + ':' + t.id;
+    const before = prev[key];
+    const after = next[key];
+    if (!before || !after) return;
+    const all = t.items || [];
+    const newly = all.filter(
+      (it) => after.items[it.id] && !before.items[it.id] && !selfTap('i:' + key + ':' + it.id)
+    );
+    if (newly.length) {
+      const doneCount = all.filter((it) => after.items[it.id]).length;
+      const who = t.assignee || 'Someone';
+      const body =
+        newly.length === 1
+          ? `${t.title}: ${newly[0].text} (${doneCount}/${all.length})`
+          : `${t.title}: ${newly.length} items checked (${doneCount}/${all.length})`;
+      events.push({ title: `${who} checked ${newly.length === 1 ? 'an item' : 'items'}`, body });
+    }
+    if (after.done && !before.done && !selfTap('t:' + key)) {
+      events.push({ title: `${t.assignee || 'Someone'} completed the task`, body: t.title || '' });
+    }
+  });
+  return events;
+}
+
+export async function loadSeen() {
+  try {
+    const raw = await AsyncStorage.getItem(SEEN_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function saveSeen(snapshot) {
+  try {
+    await AsyncStorage.setItem(SEEN_KEY, JSON.stringify(snapshot));
+  } catch (e) {
+    // Ignore. The next run will just use the current state.
+  }
+}
+
+// Reads the settings and all task lists once, then sends local notifications
+// for ticks that happened since the last snapshot. Returns events sent.
+export async function runBackgroundCheck() {
+  const raw = await AsyncStorage.getItem(SETTINGS_KEY);
+  if (!raw) return [];
+  const settings = JSON.parse(raw);
+  if (!settings || !settings.meId || !settings.selfSpace) return [];
+  const spaces = [settings.selfSpace].concat((settings.pairs || []).map((p) => p.space));
+  const tasks = [];
+  for (const sp of spaces) {
+    try {
+      const snap = await getDocs(collection(db, 'spaces', sp, 'tasks'));
+      snap.docs.forEach((d) => tasks.push({ ...d.data(), id: d.id, space: sp }));
+    } catch (e) {
+      // Skip a list that cannot be read right now.
+    }
+  }
+  const prev = await loadSeen();
+  const events = findCheckEvents(prev, tasks, settings.meId, null);
+  for (const ev of events) {
+    await notifyNow(ev.title, ev.body);
+  }
+  await saveSeen(snapshotTasks(tasks));
+  return events;
+}
+
+if (!TaskManager.isTaskDefined(BACKGROUND_TASK)) {
+  TaskManager.defineTask(BACKGROUND_TASK, async () => {
+    try {
+      await runBackgroundCheck();
+      return BackgroundTask.BackgroundTaskResult.Success;
+    } catch (e) {
+      return BackgroundTask.BackgroundTaskResult.Failed;
+    }
+  });
+}
+
+// Registers the periodic background check. Minimum interval is 15 minutes.
+export async function registerBackgroundSync() {
+  try {
+    const status = await BackgroundTask.getStatusAsync();
+    if (status !== BackgroundTask.BackgroundTaskStatus.Available) return false;
+    await BackgroundTask.registerTaskAsync(BACKGROUND_TASK, { minimumInterval: 15 });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
