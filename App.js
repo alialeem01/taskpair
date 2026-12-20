@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import { LinearGradient } from 'expo-linear-gradient';
 import { collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import { db } from './firebase';
 import { setupNotifications, syncReminders, notifyNow, scheduleTest } from './notifications';
@@ -80,6 +81,18 @@ function isNewer(a, b) {
   return false;
 }
 
+// Liquid glass background used by every screen.
+function Backdrop() {
+  return (
+    <LinearGradient
+      colors={['#E9EFFF', '#F5ECFF', '#E3F6FC']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={StyleSheet.absoluteFill}
+    />
+  );
+}
+
 // ---------------------------------------------------------------- Settings
 
 function SettingsScreen({ initial, onSave, onCancel }) {
@@ -121,7 +134,9 @@ function SettingsScreen({ initial, onSave, onCancel }) {
   }
 
   return (
-    <ScrollView style={s.root} contentContainerStyle={{ paddingTop: TOP, paddingBottom: 48, paddingHorizontal: 20 }}>
+    <View style={s.root}>
+      <Backdrop />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: TOP + 12, paddingBottom: 48, paddingHorizontal: 20 }}>
       <Text style={s.h1}>Set up TaskPair</Text>
       <Text style={s.help}>
         Both phones must use the same space code. On the other phone, swap the two names: your
@@ -168,7 +183,8 @@ function SettingsScreen({ initial, onSave, onCancel }) {
       <TouchableOpacity style={s.btnGhostWide} onPress={test}>
         <Text style={s.btnGhostText}>Send test reminder (10 s)</Text>
       </TouchableOpacity>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -265,12 +281,13 @@ function Editor({ task, settings, space, onClose }) {
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
       <View style={s.root}>
+        <Backdrop />
         <View style={[s.editorBar, { paddingTop: TOP }]}>
-          <TouchableOpacity onPress={onClose}>
+          <TouchableOpacity style={s.barLeft} onPress={onClose}>
             <Text style={s.link}>Cancel</Text>
           </TouchableOpacity>
           <Text style={s.editorTitle}>{isNew ? 'New task' : 'Edit task'}</Text>
-          <TouchableOpacity onPress={save} disabled={saving}>
+          <TouchableOpacity style={s.barRight} onPress={save} disabled={saving}>
             <Text style={[s.link, saving && { opacity: 0.4 }]}>Save</Text>
           </TouchableOpacity>
         </View>
@@ -280,15 +297,15 @@ function Editor({ task, settings, space, onClose }) {
           keyboardShouldPersistTaps="handled"
         >
           <Text style={s.label}>Title</Text>
-          <TextInput style={s.input} value={title} onChangeText={setTitle} placeholder="What needs doing?" />
+          <TextInput style={s.input} value={title} onChangeText={setTitle} placeholder="What needs doing?" autoFocus />
 
-          <Text style={s.label}>Notes</Text>
+          <Text style={s.label}>Notes (optional)</Text>
           <TextInput
             style={[s.input, { minHeight: 70, textAlignVertical: 'top' }]}
             value={notes}
             onChangeText={setNotes}
             multiline
-            placeholder="Optional details"
+            placeholder="Add details if you want"
           />
 
           <Text style={s.label}>Assign to</Text>
@@ -310,30 +327,31 @@ function Editor({ task, settings, space, onClose }) {
           <Text style={s.label}>Checklist</Text>
           {items.map((it) => (
             <View key={it.id} style={s.itemRow}>
-              <Text style={s.itemText}>{it.text}</Text>
-              <TouchableOpacity onPress={() => setItems(items.filter((x) => x.id !== it.id))}>
+              <View style={s.subCheck} />
+              <Text style={[s.itemText, { marginLeft: 10 }]}>{it.text}</Text>
+              <TouchableOpacity
+                onPress={() => setItems(items.filter((x) => x.id !== it.id))}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
                 <Text style={s.remove}>Remove</Text>
               </TouchableOpacity>
             </View>
           ))}
-          <View style={s.row}>
-            <TextInput
-              style={[s.input, { flex: 1, marginBottom: 0 }]}
-              value={newItem}
-              onChangeText={setNewItem}
-              placeholder="Add checklist item"
-              onSubmitEditing={addItem}
-              returnKeyType="done"
-            />
-            <TouchableOpacity style={s.btnSmall} onPress={addItem}>
-              <Text style={s.btnPrimaryText}>Add</Text>
-            </TouchableOpacity>
-          </View>
+          <TextInput
+            style={s.input}
+            value={newItem}
+            onChangeText={setNewItem}
+            placeholder="Add item, then press Enter"
+            onSubmitEditing={addItem}
+            submitBehavior="submit"
+            returnKeyType="done"
+          />
+          <Text style={s.help}>Type an item and press Enter. Each item becomes a check point.</Text>
 
-          <Text style={s.label}>Reminder</Text>
+          <Text style={s.label}>Reminder (optional)</Text>
           <View style={s.row}>
             <TouchableOpacity style={s.btnGhost} onPress={() => pickDateTime(remindAt, setRemindAt)}>
-              <Text style={s.btnGhostText}>{remindAt ? fmt(remindAt) : 'Set date and time'}</Text>
+              <Text style={s.btnGhostText}>{remindAt ? fmt(remindAt) : 'Add reminder'}</Text>
             </TouchableOpacity>
             {remindAt ? (
               <TouchableOpacity
@@ -343,28 +361,30 @@ function Editor({ task, settings, space, onClose }) {
                   setRepeat('none');
                 }}
               >
-                <Text style={s.btnGhostText}>Clear</Text>
+                <Text style={s.btnGhostText}>Remove</Text>
               </TouchableOpacity>
             ) : null}
           </View>
-          <Text style={s.help}>The reminder rings on the phone of the person the task is assigned to.</Text>
-
-          <Text style={s.label}>Repeat</Text>
-          <View style={s.row}>
-            {REPEATS.map((r) => (
-              <TouchableOpacity
-                key={r.key}
-                style={[s.chip, repeat === r.key && s.chipOn]}
-                onPress={() => setRepeat(r.key)}
-              >
-                <Text style={[s.chipText, repeat === r.key && s.chipTextOn]}>{r.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <Text style={s.help}>
-            Daily repeats at the reminder time. Weekly repeats on the same weekday. Monthly repeats on
-            the same day of the month.
-          </Text>
+          {remindAt ? (
+            <>
+              <Text style={s.help}>The reminder rings on the phone of the person the task is assigned to.</Text>
+              <Text style={s.label}>Repeat</Text>
+              <View style={s.row}>
+                {REPEATS.map((r) => (
+                  <TouchableOpacity
+                    key={r.key}
+                    style={[s.chip, repeat === r.key && s.chipOn]}
+                    onPress={() => setRepeat(r.key)}
+                  >
+                    <Text style={[s.chipText, repeat === r.key && s.chipTextOn]}>{r.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={s.help}>
+                Daily repeats at the reminder time. Weekly on the same weekday. Monthly on the same day.
+              </Text>
+            </>
+          ) : null}
 
           {!isNew ? (
             <TouchableOpacity style={s.btnDanger} onPress={remove}>
@@ -542,6 +562,7 @@ export default function App() {
   if (settings === undefined) {
     return (
       <View style={[s.root, { alignItems: 'center', justifyContent: 'center' }]}>
+        <Backdrop />
         <ActivityIndicator size="large" color={COLORS.primary} />
       </View>
     );
@@ -607,11 +628,12 @@ export default function App() {
 
   return (
     <View style={s.root}>
+      <Backdrop />
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={[s.header, { paddingTop: TOP }]}>
         <View style={{ flex: 1 }}>
           <Text style={s.brand}>TaskPair</Text>
-          <Text style={s.headerSub}>
+          <Text style={s.headerSub} numberOfLines={1}>
             {settings.me} + {settings.partner}  ·  v{APP_VERSION}
           </Text>
         </View>
@@ -674,8 +696,15 @@ export default function App() {
         }
       />
 
-      <TouchableOpacity style={s.fab} onPress={() => setEditing({})}>
-        <Text style={s.fabText}>+ New task</Text>
+      <TouchableOpacity style={s.fab} onPress={() => setEditing({})} activeOpacity={0.85}>
+        <LinearGradient
+          colors={['#6366F1', '#8B5CF6']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={s.fabGrad}
+        >
+          <Text style={s.fabText}>+ New task</Text>
+        </LinearGradient>
       </TouchableOpacity>
 
       {editing ? (
@@ -694,18 +723,26 @@ export default function App() {
 // ---------------------------------------------------------------- Styles
 
 const COLORS = {
-  bg: '#F2F3FB',
-  card: '#FFFFFF',
-  soft: '#EEF0FF',
-  text: '#141833',
-  muted: '#6B7194',
-  line: '#E3E6F5',
-  primary: '#4F46E5',
+  bg: '#EEF2FF',
+  card: 'rgba(255,255,255,0.62)',
+  glass: 'rgba(255,255,255,0.5)',
+  glassLine: 'rgba(255,255,255,0.95)',
+  text: '#1E1B4B',
+  muted: '#5B6085',
+  primary: '#5B5CE6',
   primaryDark: '#3730A3',
   accent: '#F59E0B',
   danger: '#DC2626',
-  warn: '#FFF6E0',
-  bad: '#FEE9E9',
+  warn: 'rgba(255,214,102,0.35)',
+  bad: 'rgba(254,178,178,0.4)',
+};
+
+const SHADOW = {
+  shadowColor: '#3B3FA8',
+  shadowOpacity: 0.12,
+  shadowRadius: 16,
+  shadowOffset: { width: 0, height: 8 },
+  elevation: 3,
 };
 
 const s = StyleSheet.create({
@@ -713,23 +750,22 @@ const s = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingBottom: 16,
-    backgroundColor: COLORS.card,
-    borderBottomLeftRadius: 26,
-    borderBottomRightRadius: 26,
-    elevation: 3,
-    shadowColor: '#1B1F4B',
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
+    marginHorizontal: 16,
+    marginTop: 8,
+    paddingHorizontal: 18,
+    paddingBottom: 14,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderRadius: 26,
+    borderWidth: 1,
+    borderColor: COLORS.glassLine,
+    ...SHADOW,
   },
-  brand: { fontSize: 28, fontWeight: '800', color: COLORS.primaryDark, letterSpacing: 0.3 },
-  headerSub: { fontSize: 13, color: COLORS.muted, marginTop: 3, fontWeight: '500' },
+  brand: { fontSize: 26, fontWeight: '800', color: COLORS.text, letterSpacing: 0.2 },
+  headerSub: { fontSize: 12, color: COLORS.muted, marginTop: 3, fontWeight: '500' },
   updateBtn: {
     borderWidth: 1,
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.soft,
+    borderColor: COLORS.glassLine,
+    backgroundColor: 'rgba(255,255,255,0.6)',
     borderRadius: 18,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -740,14 +776,16 @@ const s = StyleSheet.create({
   },
   updateBtnText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
   settingsBtn: {
-    backgroundColor: COLORS.primary,
+    backgroundColor: 'rgba(91,92,230,0.9)',
     borderRadius: 18,
     paddingHorizontal: 14,
     paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
     elevation: 2,
   },
   settingsBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  h1: { fontSize: 28, fontWeight: '800', color: COLORS.primaryDark, letterSpacing: 0.3 },
+  h1: { fontSize: 28, fontWeight: '800', color: COLORS.text, letterSpacing: 0.2 },
   help: { fontSize: 13, color: COLORS.muted, marginTop: 4, marginBottom: 8, lineHeight: 19 },
   label: {
     fontSize: 12,
@@ -759,10 +797,10 @@ const s = StyleSheet.create({
     marginBottom: 6,
   },
   input: {
-    backgroundColor: '#F7F8FE',
+    backgroundColor: 'rgba(255,255,255,0.6)',
     borderWidth: 1,
-    borderColor: COLORS.line,
-    borderRadius: 14,
+    borderColor: COLORS.glassLine,
+    borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
@@ -776,23 +814,25 @@ const s = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.card,
+    borderColor: COLORS.glassLine,
+    backgroundColor: 'rgba(255,255,255,0.55)',
   },
-  chipOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  chipOn: { backgroundColor: 'rgba(91,92,230,0.92)', borderColor: 'rgba(255,255,255,0.4)' },
   chipText: { color: COLORS.text, fontSize: 14 },
   chipTextOn: { color: '#FFFFFF', fontWeight: '700' },
   btnPrimary: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 14,
+    backgroundColor: 'rgba(91,92,230,0.92)',
+    borderRadius: 16,
     paddingVertical: 15,
     alignItems: 'center',
     marginTop: 24,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
     shadowColor: COLORS.primary,
     shadowOpacity: 0.3,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
   },
   btnPrimaryText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   btnSmall: {
@@ -804,17 +844,17 @@ const s = StyleSheet.create({
   },
   btnGhost: {
     borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.card,
-    borderRadius: 14,
+    borderColor: COLORS.glassLine,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 11,
   },
   btnGhostWide: {
     borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.card,
-    borderRadius: 14,
+    borderColor: COLORS.glassLine,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 12,
@@ -822,9 +862,9 @@ const s = StyleSheet.create({
   btnGhostText: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
   btnDanger: {
     borderWidth: 1,
-    borderColor: COLORS.danger,
-    backgroundColor: '#FFF5F5',
-    borderRadius: 14,
+    borderColor: 'rgba(220,38,38,0.5)',
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 32,
@@ -837,39 +877,37 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     marginHorizontal: 16,
     marginTop: 14,
-    backgroundColor: '#E5E8F7',
-    borderRadius: 16,
-    padding: 4,
+    backgroundColor: 'rgba(255,255,255,0.38)',
+    borderRadius: 20,
+    padding: 5,
     gap: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.8)',
   },
   tab: {
     flex: 1,
     alignItems: 'center',
     paddingVertical: 10,
-    borderRadius: 12,
+    borderRadius: 15,
   },
   tabOn: {
-    backgroundColor: COLORS.card,
+    backgroundColor: 'rgba(255,255,255,0.92)',
     elevation: 2,
-    shadowColor: '#1B1F4B',
-    shadowOpacity: 0.12,
-    shadowRadius: 4,
+    shadowColor: '#3B3FA8',
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
   },
   tabText: { fontSize: 14, color: COLORS.muted, fontWeight: '600' },
-  tabTextOn: { color: COLORS.primary },
+  tabTextOn: { color: COLORS.primary, fontWeight: '700' },
   card: {
     backgroundColor: COLORS.card,
-    borderRadius: 18,
+    borderRadius: 24,
     padding: 16,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: '#ECEEF9',
-    elevation: 2,
-    shadowColor: '#1B1F4B',
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
+    borderColor: COLORS.glassLine,
+    ...SHADOW,
   },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   cardTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text },
@@ -880,13 +918,13 @@ const s = StyleSheet.create({
     height: 28,
     borderRadius: 14,
     borderWidth: 2,
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.soft,
+    borderColor: 'rgba(91,92,230,0.85)',
+    backgroundColor: 'rgba(255,255,255,0.6)',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
   },
-  checkOn: { backgroundColor: COLORS.primary },
+  checkOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   checkMark: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   subRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, marginLeft: 40 },
   subCheck: {
@@ -895,7 +933,7 @@ const s = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 2,
     borderColor: COLORS.primary,
-    backgroundColor: COLORS.soft,
+    backgroundColor: 'rgba(255,255,255,0.65)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -905,15 +943,20 @@ const s = StyleSheet.create({
     position: 'absolute',
     right: 20,
     bottom: 34,
-    backgroundColor: COLORS.primary,
-    borderRadius: 30,
+    borderRadius: 32,
+    shadowColor: '#5B5CE6',
+    shadowOpacity: 0.4,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 7,
+  },
+  fabGrad: {
+    borderRadius: 32,
     paddingHorizontal: 24,
     paddingVertical: 16,
-    elevation: 6,
-    shadowColor: COLORS.primary,
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 5 },
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.4)',
+    alignItems: 'center',
   },
   fabText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', letterSpacing: 0.3 },
   editorBar: {
@@ -922,19 +965,21 @@ const s = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingBottom: 14,
-    backgroundColor: COLORS.card,
+    backgroundColor: 'rgba(255,255,255,0.55)',
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.line,
+    borderBottomColor: 'rgba(255,255,255,0.9)',
   },
-  editorTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text },
+  editorTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text, textAlign: 'center' },
+  barLeft: { flex: 1, alignItems: 'flex-start' },
+  barRight: { flex: 1, alignItems: 'flex-end' },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F7F8FE',
+    backgroundColor: 'rgba(255,255,255,0.55)',
     borderWidth: 1,
-    borderColor: COLORS.line,
-    borderRadius: 12,
+    borderColor: COLORS.glassLine,
+    borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
     marginBottom: 8,
