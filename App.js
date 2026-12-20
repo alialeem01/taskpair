@@ -34,7 +34,6 @@ import {
   useSpaces,
   applyMeta,
   assigneeOptions,
-  selectViews,
 } from './pairs';
 import { buildInviteMessage, parseInvite } from './invite';
 import { registerPush, sendPush } from './push';
@@ -51,12 +50,6 @@ import appConfig from './app.json';
 const APP_VERSION = appConfig.expo.version;
 const UPDATE_REPO = 'alialeem01/taskpair';
 const TOP = (StatusBar.currentHeight || 24) + 8;
-
-const TABS = [
-  { key: 'todo', label: 'To do' },
-  { key: 'sent', label: 'Sent' },
-  { key: 'done', label: 'Done' },
-];
 
 // Opens the Android date picker, then the time picker. Calls onPicked(timestampMs).
 function pickDateTime(initial, onPicked) {
@@ -399,22 +392,26 @@ function Editor({ task, settings, onClose }) {
 
   async function save() {
     const t = text.trim();
-    if (!t) {
-      Alert.alert('Text needed', kind === 'checklist' ? 'Give the checklist a title.' : 'Type what needs doing.');
+    const allItems = kind === 'checklist' ? items : [];
+    const pending =
+      kind === 'checklist' && newItem.trim()
+        ? [...allItems, { id: uid(), text: newItem.trim(), done: false, doneAt: null }]
+        : allItems;
+    if (kind === 'checklist' && !pending.length) {
+      Alert.alert('Add an item', 'Type at least one check point.');
+      return;
+    }
+    if (kind === 'task' && !t) {
+      Alert.alert('Text needed', 'Type what needs doing.');
       return;
     }
     if (repeat !== 'none' && !remindAt) {
       Alert.alert('Pick a time', 'A repeating reminder needs a start date and time.');
       return;
     }
-    const allItems = kind === 'checklist' ? items : [];
-    const pending =
-      kind === 'checklist' && newItem.trim()
-        ? [...allItems, { id: uid(), text: newItem.trim(), done: false, doneAt: null }]
-        : allItems;
     const data = {
       type: kind,
-      title: t,
+      title: kind === 'checklist' ? t || pending[0].text : t,
       notes: '',
       items: pending.map((i) => ({ id: i.id, text: i.text, done: !!i.done, doneAt: i.doneAt || null })),
       remindAt: remindAt || null,
@@ -460,12 +457,12 @@ function Editor({ task, settings, onClose }) {
     <Modal visible animationType="slide" onRequestClose={onClose}>
       <View style={s.root}>
         <Backdrop />
-        <View style={[s.editorBar, { paddingTop: TOP }]}>
+        <View style={[s.editorBar, { paddingTop: Math.max(6, (StatusBar.currentHeight || 24) - 4) }]}>
           <Text style={s.editorTitle}>{isNew ? 'New' : 'Edit'}</Text>
         </View>
 
         <ScrollView
-          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 48 }}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 48 }}
           keyboardShouldPersistTaps="handled"
         >
           <Text style={s.label}>Type</Text>
@@ -484,18 +481,22 @@ function Editor({ task, settings, onClose }) {
             </TouchableOpacity>
           </View>
           <Text style={s.help}>
-            {kind === 'task' ? 'One simple thing to do.' : 'A title and a list of check points.'}
+            {kind === 'task' ? 'One simple thing to do.' : 'A list of check points.'}
           </Text>
 
-          <Text style={s.label}>{kind === 'checklist' ? 'Title' : 'Task'}</Text>
-          <TextInput
-            style={[s.input, { minHeight: 52 }]}
-            value={text}
-            onChangeText={setText}
-            multiline
-            placeholder={kind === 'checklist' ? 'Name of the checklist' : 'What needs doing?'}
-            autoFocus
-          />
+          {kind === 'task' ? (
+            <>
+              <Text style={s.label}>Task</Text>
+              <TextInput
+                style={[s.input, { minHeight: 52 }]}
+                value={text}
+                onChangeText={setText}
+                multiline
+                placeholder="What needs doing?"
+                autoFocus
+              />
+            </>
+          ) : null}
 
           {kind === 'checklist' ? (
             <>
@@ -520,6 +521,7 @@ function Editor({ task, settings, onClose }) {
                 onSubmitEditing={addItem}
                 submitBehavior="submit"
                 returnKeyType="done"
+                autoFocus
               />
               <Text style={s.help}>Type an item and press Enter to add it.</Text>
             </>
@@ -611,7 +613,6 @@ export default function App() {
   const [screen, setScreen] = useState('home'); // 'home' | 'people' | 'settings'
   const [notifOK, setNotifOK] = useState(true);
   const [pushOn, setPushOn] = useState(false); // true when this phone has a push token
-  const [tab, setTab] = useState('todo');
   const [editing, setEditing] = useState(null);
   const [checking, setChecking] = useState(false);
   const [update, setUpdate] = useState(null); // in-app update: { stage, percent, version, url, error }
@@ -655,7 +656,6 @@ export default function App() {
   const { tasks, status, error } = useSpaces(settings || null, handleMeta, handleNewTask);
 
   const meId = settings ? settings.meId : '';
-  const views = useMemo(() => selectViews(tasks, meId), [tasks, meId]);
 
   useEffect(() => {
     if (status === 'ok' && meId) syncReminders(tasks, meId);
@@ -942,10 +942,29 @@ export default function App() {
     );
   }
 
-  const list = views[tab];
+  // One combined to-do list: open tasks first (newest on top), completed tasks below.
+  const list = useMemo(() => {
+    const open = tasks
+      .filter((t) => !isDoneNow(t))
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const done = tasks
+      .filter((t) => isDoneNow(t))
+      .sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+    if (open.length && done.length) {
+      return [...open, { id: '__done_header', sectionHeader: 'Completed' }, ...done];
+    }
+    return done.length ? [{ id: '__done_header', sectionHeader: 'Completed' }, ...done] : open;
+  }, [tasks]);
   const showAlert = (e) => Alert.alert('Could not update', errText(e));
 
   const renderTask = ({ item: t }) => {
+    if (t.sectionHeader) {
+      return (
+        <Text style={s.sectionLabel}>
+          {t.sectionHeader}
+        </Text>
+      );
+    }
     const done = isDoneNow(t);
     const items = t.items || [];
     const doneCount = items.filter((i) => itemDone(t, i)).length;
@@ -1072,28 +1091,14 @@ export default function App() {
         </TouchableOpacity>
       ) : null}
 
-      <View style={s.tabs}>
-        {TABS.map((t) => (
-          <TouchableOpacity key={t.key} style={[s.tab, tab === t.key && s.tabOn]} onPress={() => setTab(t.key)}>
-            <Text style={[s.tabText, tab === t.key && s.tabTextOn]}>
-              {t.label} ({views[t.key].length})
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
       <FlatList
         data={list}
         keyExtractor={(t) => t.id}
         renderItem={renderTask}
-        contentContainerStyle={{ padding: 16, paddingBottom: 140 }}
+        contentContainerStyle={{ padding: 16, paddingTop: 14, paddingBottom: 140 }}
         ListEmptyComponent={
           <Text style={[s.help, { textAlign: 'center', marginTop: 40 }]}>
-            {tab === 'todo'
-              ? 'Nothing assigned to you.'
-              : tab === 'sent'
-              ? 'Nothing waiting on someone else.'
-              : 'No completed tasks yet.'}
+            No tasks yet. Tap + New to add one.
           </Text>
         }
       />
@@ -1326,6 +1331,16 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.8)',
   },
+  sectionLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    marginTop: 8,
+    marginBottom: 10,
+    marginLeft: 4,
+  },
   tab: {
     flex: 1,
     alignItems: 'center',
@@ -1450,7 +1465,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
-    paddingBottom: 14,
+    paddingBottom: 8,
     backgroundColor: 'rgba(255,255,255,0.55)',
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.9)',
