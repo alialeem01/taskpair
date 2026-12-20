@@ -1,10 +1,8 @@
-// PASTE YOUR FIREBASE WEB APP CONFIG HERE (Firebase console > Project settings > Your apps > Web app).
-// Replace every value below. Keep the quotes. Do not add or remove keys.
 export const firebaseConfig = {
-  apiKey: 'PASTE_API_KEY',
-  authDomain: 'PASTE_PROJECT_ID.firebaseapp.com',
-  projectId: 'PASTE_PROJECT_ID',
-  storageBucket: 'PASTE_PROJECT_ID.firebasestorage.app',
-  messagingSenderId: 'PASTE_SENDER_ID',
-  appId: 'PASTE_APP_ID',
+  apiKey: 'AIzaSyBxoH0Ob9XgOjdKZjtpRbPc08I7Bn9FRQg',
+  authDomain: 'checklist-app-3c6a4.firebaseapp.com',
+  projectId: 'checklist-app-3c6a4',
+  storageBucket: 'checklist-app-3c6a4.firebasestorage.app',
+  messagingSenderId: '181062522306',
+  appId: '1:181062522306:web:99cfa7a6da117ee551725b',
 };
