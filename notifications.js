@@ -96,7 +96,7 @@ export async function notifyNow(title, body) {
 // Fires in 10 seconds. Used by the "Send test reminder" button.
 export async function scheduleTest() {
   await Notifications.scheduleNotificationAsync({
-    content: { title: 'TaskPair test', body: 'Reminders are working.', sound: 'default' },
+    content: { title: 'Duodo test', body: 'Reminders are working.', sound: 'default' },
     trigger: { type: T.TIME_INTERVAL, seconds: 10, channelId: CHANNEL },
   });
 }

@@ -137,7 +137,7 @@ function FirstRunScreen({ onContinue }) {
         contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 }}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={s.h1}>Welcome to PairList</Text>
+        <Text style={s.h1}>Welcome to Duodo</Text>
         <Text style={s.help}>
           Shared lists and reminders for two or more people. Enter your name to start.
         </Text>
@@ -344,7 +344,7 @@ function SettingsScreen({ settings, checking, update, onBack, onTest, onCheckUpd
         <Text style={s.help}>Signed in as {settings.me}</Text>
 
         <Text style={s.label}>Version</Text>
-        <Text style={s.help}>You have PairList v{APP_VERSION}.</Text>
+        <Text style={s.help}>You have Duodo v{APP_VERSION}.</Text>
         <TouchableOpacity style={s.btnGhostWide} onPress={onCheckUpdate} disabled={checking}>
           {checking ? (
             <ActivityIndicator size="small" color={COLORS.primary} />
@@ -782,7 +782,7 @@ export default function App() {
     try {
       const ok = await setupNotifications();
       if (!ok) {
-        Alert.alert('Notifications are off', 'Allow notifications for PairList in system settings.');
+        Alert.alert('Notifications are off', 'Allow notifications for Duodo in system settings.');
         return;
       }
       await scheduleTest();
@@ -800,7 +800,7 @@ export default function App() {
     const timer = setTimeout(() => ctrl.abort(), 12000);
     try {
       const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'PairList-Android' },
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Duodo-Android' },
         signal: ctrl.signal,
       });
       if (res.status === 404) {
@@ -999,7 +999,7 @@ export default function App() {
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={[s.header, { paddingTop: TOP }]}>
         <View style={{ flex: 1 }}>
-          <Text style={s.brand}>PairList</Text>
+          <Text style={s.brand}>Duodo</Text>
           <Text style={s.headerSub} numberOfLines={1}>
             {settings.me}  ·  v{APP_VERSION}
           </Text>
