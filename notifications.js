@@ -1,0 +1,102 @@
+import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
+
+const CHANNEL = 'reminders';
+
+const T = Notifications.SchedulableTriggerInputTypes || {
+  DAILY: 'daily',
+  WEEKLY: 'weekly',
+  MONTHLY: 'monthly',
+  DATE: 'date',
+  TIME_INTERVAL: 'timeInterval',
+};
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+// Creates the Android channel and asks for permission. Returns true if granted.
+export async function setupNotifications() {
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync(CHANNEL, {
+      name: 'Task reminders',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      sound: 'default',
+    });
+  }
+  const current = await Notifications.getPermissionsAsync();
+  let status = current.status;
+  if (status !== 'granted') {
+    const asked = await Notifications.requestPermissionsAsync();
+    status = asked.status;
+  }
+  return status === 'granted';
+}
+
+async function doSync(tasks, myKey) {
+  await Notifications.cancelAllScheduledNotificationsAsync();
+  const now = Date.now();
+  for (const t of tasks) {
+    if (!t.remindAt || t.assigneeKey !== myKey) continue;
+    const repeat = t.repeat || 'none';
+    if (repeat === 'none' && (t.done || t.remindAt <= now)) continue;
+
+    const when = new Date(t.remindAt);
+    const hour = when.getHours();
+    const minute = when.getMinutes();
+    let trigger;
+    if (repeat === 'daily') {
+      trigger = { type: T.DAILY, hour, minute, channelId: CHANNEL };
+    } else if (repeat === 'weekly') {
+      trigger = { type: T.WEEKLY, weekday: when.getDay() + 1, hour, minute, channelId: CHANNEL };
+    } else if (repeat === 'monthly') {
+      trigger = { type: T.MONTHLY, day: when.getDate(), hour, minute, channelId: CHANNEL };
+    } else {
+      trigger = { type: T.DATE, date: when, channelId: CHANNEL };
+    }
+
+    const body = t.notes ? t.notes : t.createdBy ? `From ${t.createdBy}` : 'Task reminder';
+    try {
+      await Notifications.scheduleNotificationAsync({
+        content: { title: t.title || 'Task reminder', body, sound: 'default', data: { taskId: t.id } },
+        trigger,
+      });
+    } catch (e) {
+      console.warn('Could not schedule reminder for', t.id, e && e.message);
+    }
+  }
+}
+
+// Calls run one after another so two syncs never overlap and duplicate alarms.
+let chain = Promise.resolve();
+export function syncReminders(tasks, myKey) {
+  chain = chain.then(() => doSync(tasks, myKey)).catch(() => {});
+  return chain;
+}
+
+// Immediate notification (new task arrived while the app is open).
+export async function notifyNow(title, body) {
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: { title, body, sound: 'default' },
+      trigger: { channelId: CHANNEL },
+    });
+  } catch (e) {
+    console.warn('notifyNow failed', e && e.message);
+  }
+}
+
+// Fires in 10 seconds. Used by the "Send test reminder" button.
+export async function scheduleTest() {
+  await Notifications.scheduleNotificationAsync({
+    content: { title: 'TaskPair test', body: 'Reminders are working.', sound: 'default' },
+    trigger: { type: T.TIME_INTERVAL, seconds: 10, channelId: CHANNEL },
+  });
+}

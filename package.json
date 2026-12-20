@@ -1,0 +1,22 @@
+{
+  "name": "tp-temp",
+  "version": "1.0.0",
+  "main": "index.js",
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-community/datetimepicker": "9.2.1",
+    "expo": "~58.1.4",
+    "expo-notifications": "~58.1.12",
+    "expo-status-bar": "~58.0.6",
+    "firebase": "^13.5.1",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web"
+  },
+  "private": true
+}

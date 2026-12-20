@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only the tasks of a space. Access requires knowing the long random space code.
+    match /spaces/{spaceId}/tasks/{taskId} {
+      allow read, write: if true;
+    }
+  }
+}
