@@ -29,7 +29,10 @@ import {
   fmt,
   withTimeout,
 } from './helpers';
+import appConfig from './app.json';
 
+const APP_VERSION = appConfig.expo.version;
+const UPDATE_REPO = 'alialeem01/taskpair';
 const SETTINGS_KEY = 'tp_settings_v1';
 const TOP = (StatusBar.currentHeight || 24) + 8;
 
@@ -62,6 +65,19 @@ function pickDateTime(initial, onPicked) {
       }, 50);
     },
   });
+}
+
+// Returns true when version string a is newer than version string b.
+function isNewer(a, b) {
+  const pa = String(a).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- Settings
@@ -372,6 +388,7 @@ export default function App() {
   const [notifOK, setNotifOK] = useState(true);
   const [tab, setTab] = useState('todo');
   const [editing, setEditing] = useState(null);
+  const [checking, setChecking] = useState(false);
   const firstLoad = useRef(true);
 
   const myKey = settings ? norm(settings.me) : '';
@@ -481,6 +498,47 @@ export default function App() {
     setShowSettings(false);
   }
 
+  // Ask the update channel (GitHub releases) for the latest version.
+  async function checkUpdate() {
+    if (checking) return;
+    setChecking(true);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: ctrl.signal,
+      });
+      if (res.status === 404) {
+        Alert.alert('Up to date', `You have version ${APP_VERSION}. No update is published yet.`);
+        return;
+      }
+      if (!res.ok) throw new Error(`Server replied ${res.status}`);
+      const rel = await res.json();
+      const latest = String(rel.tag_name || '').replace(/^v/i, '');
+      if (!latest || !isNewer(latest, APP_VERSION)) {
+        Alert.alert('Up to date', `You have the latest version (${APP_VERSION}).`);
+        return;
+      }
+      const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name || ''));
+      const url = apk ? apk.browser_download_url : rel.html_url;
+      const notes = (rel.body || '').trim();
+      Alert.alert(
+        'Update available',
+        `Version ${latest} is ready. You have ${APP_VERSION}.` + (notes ? `\n\n${notes}` : ''),
+        [
+          { text: 'Later', style: 'cancel' },
+          { text: 'Download', onPress: () => Linking.openURL(url) },
+        ]
+      );
+    } catch (e) {
+      Alert.alert('Could not check for updates', 'Check your internet connection and try again.');
+    } finally {
+      clearTimeout(timer);
+      setChecking(false);
+    }
+  }
+
   if (settings === undefined) {
     return (
       <View style={[s.root, { alignItems: 'center', justifyContent: 'center' }]}>
@@ -552,13 +610,25 @@ export default function App() {
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={[s.header, { paddingTop: TOP }]}>
         <View style={{ flex: 1 }}>
-          <Text style={s.h1}>TaskPair</Text>
-          <Text style={s.help}>
-            {settings.me} and {settings.partner}
+          <Text style={s.brand}>TaskPair</Text>
+          <Text style={s.headerSub}>
+            {settings.me} + {settings.partner}  ·  v{APP_VERSION}
           </Text>
         </View>
-        <TouchableOpacity onPress={() => setShowSettings(true)}>
-          <Text style={s.link}>Settings</Text>
+        <TouchableOpacity
+          style={s.updateBtn}
+          onPress={checkUpdate}
+          disabled={checking}
+          accessibilityLabel="Check for updates"
+        >
+          {checking ? (
+            <ActivityIndicator size="small" color={COLORS.primary} />
+          ) : (
+            <Text style={s.updateBtnText}>Check update</Text>
+          )}
+        </TouchableOpacity>
+        <TouchableOpacity style={s.settingsBtn} onPress={() => setShowSettings(true)}>
+          <Text style={s.settingsBtnText}>Settings</Text>
         </TouchableOpacity>
       </View>
 
@@ -624,15 +694,18 @@ export default function App() {
 // ---------------------------------------------------------------- Styles
 
 const COLORS = {
-  bg: '#F5F6F8',
+  bg: '#F2F3FB',
   card: '#FFFFFF',
-  text: '#1B2330',
-  muted: '#667085',
-  line: '#E3E6EC',
-  primary: '#2B6BE4',
-  danger: '#C0392B',
-  warn: '#FFF4D6',
-  bad: '#FDE7E4',
+  soft: '#EEF0FF',
+  text: '#141833',
+  muted: '#6B7194',
+  line: '#E3E6F5',
+  primary: '#4F46E5',
+  primaryDark: '#3730A3',
+  accent: '#F59E0B',
+  danger: '#DC2626',
+  warn: '#FFF6E0',
+  bad: '#FEE9E9',
 };
 
 const s = StyleSheet.create({
@@ -641,164 +714,231 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingBottom: 12,
+    paddingBottom: 16,
     backgroundColor: COLORS.card,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.line,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
+    elevation: 3,
+    shadowColor: '#1B1F4B',
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
   },
-  h1: { fontSize: 26, fontWeight: '700', color: COLORS.text },
-  help: { fontSize: 13, color: COLORS.muted, marginTop: 4, marginBottom: 8, lineHeight: 18 },
-  label: { fontSize: 13, fontWeight: '600', color: COLORS.text, marginTop: 16, marginBottom: 6 },
+  brand: { fontSize: 28, fontWeight: '800', color: COLORS.primaryDark, letterSpacing: 0.3 },
+  headerSub: { fontSize: 13, color: COLORS.muted, marginTop: 3, fontWeight: '500' },
+  updateBtn: {
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.soft,
+    borderRadius: 18,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginRight: 8,
+    minWidth: 86,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  updateBtnText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
+  settingsBtn: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    elevation: 2,
+  },
+  settingsBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  h1: { fontSize: 28, fontWeight: '800', color: COLORS.primaryDark, letterSpacing: 0.3 },
+  help: { fontSize: 13, color: COLORS.muted, marginTop: 4, marginBottom: 8, lineHeight: 19 },
+  label: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    marginTop: 18,
+    marginBottom: 6,
+  },
   input: {
-    backgroundColor: COLORS.card,
+    backgroundColor: '#F7F8FE',
     borderWidth: 1,
     borderColor: COLORS.line,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     fontSize: 16,
     color: COLORS.text,
-    marginBottom: 8,
+    marginBottom: 10,
   },
-  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 4 },
-  link: { color: COLORS.primary, fontSize: 16, fontWeight: '600' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 6 },
+  link: { color: COLORS.primary, fontSize: 16, fontWeight: '700' },
   chip: {
     paddingHorizontal: 14,
     paddingVertical: 9,
-    borderRadius: 20,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: COLORS.card,
   },
   chipOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   chipText: { color: COLORS.text, fontSize: 14 },
-  chipTextOn: { color: '#FFFFFF', fontWeight: '600' },
+  chipTextOn: { color: '#FFFFFF', fontWeight: '700' },
   btnPrimary: {
     backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    paddingVertical: 14,
+    borderRadius: 14,
+    paddingVertical: 15,
     alignItems: 'center',
     marginTop: 24,
+    elevation: 2,
+    shadowColor: COLORS.primary,
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
   },
-  btnPrimaryText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
+  btnPrimaryText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   btnSmall: {
     backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    borderRadius: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 13,
     marginLeft: 8,
   },
   btnGhost: {
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: COLORS.card,
-    borderRadius: 10,
+    borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 11,
   },
   btnGhostWide: {
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: COLORS.card,
-    borderRadius: 10,
-    paddingVertical: 13,
+    borderRadius: 14,
+    paddingVertical: 14,
     alignItems: 'center',
     marginTop: 12,
   },
-  btnGhostText: { color: COLORS.text, fontSize: 15 },
+  btnGhostText: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
   btnDanger: {
     borderWidth: 1,
     borderColor: COLORS.danger,
-    borderRadius: 10,
-    paddingVertical: 13,
+    backgroundColor: '#FFF5F5',
+    borderRadius: 14,
+    paddingVertical: 14,
     alignItems: 'center',
     marginTop: 32,
   },
-  btnDangerText: { color: COLORS.danger, fontSize: 16, fontWeight: '600' },
-  banner: { backgroundColor: COLORS.warn, paddingHorizontal: 20, paddingVertical: 8 },
-  bannerBad: { backgroundColor: COLORS.bad, paddingHorizontal: 20, paddingVertical: 8 },
-  bannerText: { fontSize: 13, color: COLORS.text },
-  tabs: { flexDirection: 'row', paddingHorizontal: 16, paddingTop: 12, gap: 8 },
+  btnDangerText: { color: COLORS.danger, fontSize: 16, fontWeight: '700' },
+  banner: { backgroundColor: COLORS.warn, paddingHorizontal: 20, paddingVertical: 10 },
+  bannerBad: { backgroundColor: COLORS.bad, paddingHorizontal: 20, paddingVertical: 10 },
+  bannerText: { fontSize: 13, color: COLORS.text, fontWeight: '500' },
+  tabs: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginTop: 14,
+    backgroundColor: '#E5E8F7',
+    borderRadius: 16,
+    padding: 4,
+    gap: 4,
+  },
   tab: {
     flex: 1,
     alignItems: 'center',
     paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: '#E9ECF2',
+    borderRadius: 12,
   },
-  tabOn: { backgroundColor: COLORS.primary },
-  tabText: { fontSize: 14, color: COLORS.text, fontWeight: '600' },
-  tabTextOn: { color: '#FFFFFF' },
+  tabOn: {
+    backgroundColor: COLORS.card,
+    elevation: 2,
+    shadowColor: '#1B1F4B',
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  tabText: { fontSize: 14, color: COLORS.muted, fontWeight: '600' },
+  tabTextOn: { color: COLORS.primary },
   card: {
     backgroundColor: COLORS.card,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12,
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 14,
     borderWidth: 1,
-    borderColor: COLORS.line,
+    borderColor: '#ECEEF9',
+    elevation: 2,
+    shadowColor: '#1B1F4B',
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
   },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  cardTitle: { fontSize: 17, fontWeight: '600', color: COLORS.text },
+  cardTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text },
   strike: { textDecorationLine: 'line-through', color: COLORS.muted },
-  meta: { fontSize: 13, color: COLORS.muted, marginTop: 3 },
+  meta: { fontSize: 13, color: COLORS.muted, marginTop: 4, lineHeight: 18 },
   check: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     borderWidth: 2,
     borderColor: COLORS.primary,
+    backgroundColor: COLORS.soft,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
   },
   checkOn: { backgroundColor: COLORS.primary },
-  checkMark: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  subRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, marginLeft: 38 },
+  checkMark: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  subRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, marginLeft: 40 },
   subCheck: {
     width: 20,
     height: 20,
-    borderRadius: 5,
+    borderRadius: 6,
     borderWidth: 2,
     borderColor: COLORS.primary,
+    backgroundColor: COLORS.soft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  subMark: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  subMark: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   subText: { fontSize: 15, color: COLORS.text, flex: 1 },
   fab: {
     position: 'absolute',
     right: 20,
-    bottom: 36,
+    bottom: 34,
     backgroundColor: COLORS.primary,
-    borderRadius: 28,
-    paddingHorizontal: 22,
-    paddingVertical: 15,
-    elevation: 5,
+    borderRadius: 30,
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+    elevation: 6,
+    shadowColor: COLORS.primary,
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
   },
-  fabText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  fabText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', letterSpacing: 0.3 },
   editorBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingBottom: 12,
+    paddingBottom: 14,
     backgroundColor: COLORS.card,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.line,
   },
-  editorTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text },
+  editorTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: COLORS.card,
+    backgroundColor: '#F7F8FE',
     borderWidth: 1,
     borderColor: COLORS.line,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 6,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 8,
   },
   itemText: { flex: 1, fontSize: 15, color: COLORS.text },
-  remove: { color: COLORS.danger, fontSize: 13, marginLeft: 12 },
+  remove: { color: COLORS.danger, fontSize: 13, fontWeight: '600', marginLeft: 12 },
 });
