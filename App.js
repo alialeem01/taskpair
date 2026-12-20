@@ -279,7 +279,7 @@ function PeopleScreen({ settings, onBack, onInvite, onShareAgain, onUnpair, onJo
 }
 
 // In-app update progress. The app downloads the new APK itself and opens the Android installer.
-function UpdateModal({ update, onClose, onRetry }) {
+function UpdateModal({ update, onClose, onRetry, onBrowser }) {
   if (!update) return null;
   const busy = update.stage === 'download';
   return (
@@ -312,6 +312,9 @@ function UpdateModal({ update, onClose, onRetry }) {
               <TouchableOpacity style={s.btnPrimary} onPress={onRetry}>
                 <Text style={s.btnPrimaryText}>Try again</Text>
               </TouchableOpacity>
+              <TouchableOpacity style={s.btnGhostWide} onPress={onBrowser}>
+                <Text style={s.btnGhostText}>Open download page in browser</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={s.btnGhostWide} onPress={onClose}>
                 <Text style={s.btnGhostText}>Close</Text>
               </TouchableOpacity>
@@ -330,7 +333,7 @@ function UpdateModal({ update, onClose, onRetry }) {
 
 // ---------------------------------------------------------------- Settings
 
-function SettingsScreen({ settings, checking, update, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry }) {
+function SettingsScreen({ settings, checking, update, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry, onUpdateBrowser }) {
   return (
     <View style={s.root}>
       <Backdrop />
@@ -355,7 +358,7 @@ function SettingsScreen({ settings, checking, update, onBack, onTest, onCheckUpd
           <Text style={s.btnGhostText}>Send test reminder (10 s)</Text>
         </TouchableOpacity>
       </ScrollView>
-      <UpdateModal update={update} onClose={onUpdateClose} onRetry={onUpdateRetry} />
+      <UpdateModal update={update} onClose={onUpdateClose} onRetry={onUpdateRetry} onBrowser={onUpdateBrowser} />
     </View>
   );
 }
@@ -603,6 +606,8 @@ export default function App() {
   const [editing, setEditing] = useState(null);
   const [checking, setChecking] = useState(false);
   const [update, setUpdate] = useState(null); // in-app update: { stage, percent, version, url, error }
+  const seenRef = useRef(null); // last seen done state per task, to spot items the assignee ticks
+  const selfTapRef = useRef({}); // ticks I made here, so I do not notify myself
 
   async function persist(next) {
     settingsRef.current = next;
@@ -650,6 +655,59 @@ export default function App() {
   useEffect(() => {
     if (meId) setupNotifications().then(setNotifOK).catch(() => setNotifOK(false));
   }, [meId]);
+
+  // Tell the creator when the assignee ticks a checklist item or completes the task.
+  useEffect(() => {
+    if (status !== 'ok' || !meId) {
+      seenRef.current = null;
+      return;
+    }
+    const now = Date.now();
+    const tookSelfTap = (k) => {
+      const ts = selfTapRef.current[k];
+      if (ts && now - ts < 60000) {
+        delete selfTapRef.current[k];
+        return true;
+      }
+      return false;
+    };
+    const prev = seenRef.current;
+    const next = {};
+    tasks.forEach((t) => {
+      const key = (t.space || '') + ':' + t.id;
+      const items = {};
+      (t.items || []).forEach((it) => {
+        if (itemDone(t, it)) items[it.id] = true;
+      });
+      next[key] = { done: isDoneNow(t), items };
+    });
+    if (prev) {
+      tasks.forEach((t) => {
+        if (t.createdById !== meId || t.assigneeId === meId) return;
+        const key = (t.space || '') + ':' + t.id;
+        const before = prev[key];
+        const after = next[key];
+        if (!before || !after) return;
+        const all = t.items || [];
+        const newly = all.filter(
+          (it) => after.items[it.id] && !before.items[it.id] && !tookSelfTap('i:' + key + ':' + it.id)
+        );
+        if (newly.length) {
+          const doneCount = all.filter((it) => after.items[it.id]).length;
+          const who = t.assignee || 'Someone';
+          const body =
+            newly.length === 1
+              ? `${t.title}: ${newly[0].text} (${doneCount}/${all.length})`
+              : `${t.title}: ${newly.length} items checked (${doneCount}/${all.length})`;
+          notifyNow(`${who} checked ${newly.length === 1 ? 'an item' : 'items'}`, body);
+        }
+        if (after.done && !before.done && !tookSelfTap('t:' + key)) {
+          notifyNow(`${t.assignee || 'Someone'} completed the task`, t.title || '');
+        }
+      });
+    }
+    seenRef.current = next;
+  }, [tasks, status, meId]);
 
   // Receive an invitation link (first open or while the app runs).
   useEffect(() => {
@@ -742,7 +800,7 @@ export default function App() {
     const timer = setTimeout(() => ctrl.abort(), 12000);
     try {
       const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'PairList-Android' },
         signal: ctrl.signal,
       });
       if (res.status === 404) {
@@ -777,10 +835,14 @@ export default function App() {
 
   // Downloads the new APK inside the app and opens the Android installer.
   async function installUpdate(url, version) {
-    setUpdate({ stage: 'download', percent: 0, version, url, error: '' });
+    const pageUrl = `https://github.com/${UPDATE_REPO}/releases/latest`;
+    setUpdate({ stage: 'download', percent: 0, version, url, pageUrl, error: '' });
     try {
       if (!FileSystem.cacheDirectory) throw new Error('Storage is not available on this phone.');
       const fileUri = FileSystem.cacheDirectory + 'pairlist-update.apk';
+      try {
+        await FileSystem.deleteAsync(fileUri, { idempotent: true });
+      } catch (e) {}
       const resumable = FileSystem.createDownloadResumable(url, fileUri, {}, (p) => {
         const total = p.totalBytesExpectedToWrite;
         if (total > 0) {
@@ -790,6 +852,10 @@ export default function App() {
       });
       const res = await resumable.downloadAsync();
       if (!res || !res.uri) throw new Error('The download did not finish.');
+      const info = await FileSystem.getInfoAsync(res.uri);
+      if (!info.exists || (info.size || 0) < 1024 * 1024) {
+        throw new Error('The downloaded file is empty. Try again.');
+      }
       setUpdate((u) => (u ? { ...u, stage: 'install', percent: 100 } : u));
       const contentUri = await FileSystem.getContentUriAsync(res.uri);
       await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
@@ -805,6 +871,11 @@ export default function App() {
 
   function retryUpdate() {
     if (update && update.url) installUpdate(update.url, update.version);
+  }
+
+  function openUpdateInBrowser() {
+    const url = (update && update.pageUrl) || `https://github.com/${UPDATE_REPO}/releases/latest`;
+    Linking.openURL(url).catch(() => {});
   }
 
   if (settings === undefined) {
@@ -858,6 +929,7 @@ export default function App() {
         onCheckUpdate={checkUpdate}
         onUpdateClose={() => setUpdate(null)}
         onUpdateRetry={retryUpdate}
+        onUpdateBrowser={openUpdateInBrowser}
       />
     );
   }
@@ -873,7 +945,10 @@ export default function App() {
       <TouchableOpacity style={s.card} activeOpacity={0.85} onPress={() => setEditing(t)}>
         <View style={s.cardTop}>
           <TouchableOpacity
-            onPress={() => toggleTask(t).catch(showAlert)}
+            onPress={() => {
+              selfTapRef.current['t:' + (t.space || '') + ':' + t.id] = Date.now();
+              toggleTask(t).catch(showAlert);
+            }}
             style={[s.check, done && s.checkOn]}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
@@ -901,7 +976,14 @@ export default function App() {
         {items.map((it) => {
           const d = itemDone(t, it);
           return (
-            <TouchableOpacity key={it.id} style={s.subRow} onPress={() => toggleItem(t, it).catch(showAlert)}>
+            <TouchableOpacity
+              key={it.id}
+              style={s.subRow}
+              onPress={() => {
+                selfTapRef.current['i:' + (t.space || '') + ':' + t.id + ':' + it.id] = Date.now();
+                toggleItem(t, it).catch(showAlert);
+              }}
+            >
               <View style={[s.subCheck, d && s.checkOn]}>{d ? <Text style={s.subMark}>✓</Text> : null}</View>
               <Text style={[s.subText, d && s.strike]}>{it.text}</Text>
             </TouchableOpacity>
@@ -1004,7 +1086,7 @@ export default function App() {
         />
       ) : null}
 
-      <UpdateModal update={update} onClose={() => setUpdate(null)} onRetry={retryUpdate} />
+      <UpdateModal update={update} onClose={() => setUpdate(null)} onRetry={retryUpdate} onBrowser={openUpdateInBrowser} />
     </View>
   );
 }
