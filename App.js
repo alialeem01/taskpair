@@ -16,6 +16,8 @@ import {
 } from 'react-native';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as IntentLauncher from 'expo-intent-launcher';
 import { setupNotifications, syncReminders, notifyNow, scheduleTest } from './notifications';
 import {
   loadSettings,
@@ -135,7 +137,7 @@ function FirstRunScreen({ onContinue }) {
         contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 }}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={s.h1}>Welcome to TaskPair</Text>
+        <Text style={s.h1}>Welcome to PairList</Text>
         <Text style={s.help}>
           Shared lists and reminders for two or more people. Enter your name to start.
         </Text>
@@ -276,9 +278,59 @@ function PeopleScreen({ settings, onBack, onInvite, onShareAgain, onUnpair, onJo
   );
 }
 
+// In-app update progress. The app downloads the new APK itself and opens the Android installer.
+function UpdateModal({ update, onClose, onRetry }) {
+  if (!update) return null;
+  const busy = update.stage === 'download';
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={() => { if (!busy) onClose(); }}>
+      <View style={s.modalWrap}>
+        <View style={s.modalCard}>
+          <Text style={s.cardTitle}>
+            {update.stage === 'error' ? 'Update failed' : update.stage === 'install' ? 'Last step' : 'Updating app'}
+          </Text>
+          {update.stage === 'download' ? (
+            <>
+              <Text style={s.meta}>Downloading version {update.version} inside the app… {update.percent}%</Text>
+              <View style={s.progressTrack}>
+                <View style={[s.progressFill, { width: update.percent + '%' }]} />
+              </View>
+              <Text style={s.help}>Keep the app open. The download runs in the app, not in the browser.</Text>
+            </>
+          ) : null}
+          {update.stage === 'install' ? (
+            <Text style={s.meta}>
+              Download complete. The Android installer opened. Tap Install there to finish the update. The app
+              restarts with the new version.
+            </Text>
+          ) : null}
+          {update.stage === 'error' ? (
+            <Text style={s.meta}>{update.error || 'Could not download the update.'}</Text>
+          ) : null}
+          {update.stage === 'error' ? (
+            <>
+              <TouchableOpacity style={s.btnPrimary} onPress={onRetry}>
+                <Text style={s.btnPrimaryText}>Try again</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={s.btnGhostWide} onPress={onClose}>
+                <Text style={s.btnGhostText}>Close</Text>
+              </TouchableOpacity>
+            </>
+          ) : null}
+          {update.stage === 'install' ? (
+            <TouchableOpacity style={s.btnGhostWide} onPress={onClose}>
+              <Text style={s.btnGhostText}>Close</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 // ---------------------------------------------------------------- Settings
 
-function SettingsScreen({ settings, checking, onBack, onTest, onCheckUpdate }) {
+function SettingsScreen({ settings, checking, update, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry }) {
   return (
     <View style={s.root}>
       <Backdrop />
@@ -289,7 +341,7 @@ function SettingsScreen({ settings, checking, onBack, onTest, onCheckUpdate }) {
         <Text style={s.help}>Signed in as {settings.me}</Text>
 
         <Text style={s.label}>Version</Text>
-        <Text style={s.help}>You have TaskPair v{APP_VERSION}.</Text>
+        <Text style={s.help}>You have PairList v{APP_VERSION}.</Text>
         <TouchableOpacity style={s.btnGhostWide} onPress={onCheckUpdate} disabled={checking}>
           {checking ? (
             <ActivityIndicator size="small" color={COLORS.primary} />
@@ -303,6 +355,7 @@ function SettingsScreen({ settings, checking, onBack, onTest, onCheckUpdate }) {
           <Text style={s.btnGhostText}>Send test reminder (10 s)</Text>
         </TouchableOpacity>
       </ScrollView>
+      <UpdateModal update={update} onClose={onUpdateClose} onRetry={onUpdateRetry} />
     </View>
   );
 }
@@ -549,6 +602,7 @@ export default function App() {
   const [tab, setTab] = useState('todo');
   const [editing, setEditing] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [update, setUpdate] = useState(null); // in-app update: { stage, percent, version, url, error }
 
   async function persist(next) {
     settingsRef.current = next;
@@ -670,7 +724,7 @@ export default function App() {
     try {
       const ok = await setupNotifications();
       if (!ok) {
-        Alert.alert('Notifications are off', 'Allow notifications for TaskPair in system settings.');
+        Alert.alert('Notifications are off', 'Allow notifications for PairList in system settings.');
         return;
       }
       await scheduleTest();
@@ -710,7 +764,7 @@ export default function App() {
         `Version ${latest} is ready. You have ${APP_VERSION}.` + (notes ? `\n\n${notes}` : ''),
         [
           { text: 'Later', style: 'cancel' },
-          { text: 'Download', onPress: () => Linking.openURL(url) },
+          { text: 'Update now', onPress: () => installUpdate(url, latest) },
         ]
       );
     } catch (e) {
@@ -719,6 +773,38 @@ export default function App() {
       clearTimeout(timer);
       setChecking(false);
     }
+  }
+
+  // Downloads the new APK inside the app and opens the Android installer.
+  async function installUpdate(url, version) {
+    setUpdate({ stage: 'download', percent: 0, version, url, error: '' });
+    try {
+      if (!FileSystem.cacheDirectory) throw new Error('Storage is not available on this phone.');
+      const fileUri = FileSystem.cacheDirectory + 'pairlist-update.apk';
+      const resumable = FileSystem.createDownloadResumable(url, fileUri, {}, (p) => {
+        const total = p.totalBytesExpectedToWrite;
+        if (total > 0) {
+          const percent = Math.min(100, Math.round((p.totalBytesWritten / total) * 100));
+          setUpdate((u) => (u ? { ...u, percent } : u));
+        }
+      });
+      const res = await resumable.downloadAsync();
+      if (!res || !res.uri) throw new Error('The download did not finish.');
+      setUpdate((u) => (u ? { ...u, stage: 'install', percent: 100 } : u));
+      const contentUri = await FileSystem.getContentUriAsync(res.uri);
+      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+        data: contentUri,
+        type: 'application/vnd.android.package-archive',
+        flags: 1,
+      });
+      setUpdate(null);
+    } catch (e) {
+      setUpdate((u) => (u ? { ...u, stage: 'error', error: errText(e) } : u));
+    }
+  }
+
+  function retryUpdate() {
+    if (update && update.url) installUpdate(update.url, update.version);
   }
 
   if (settings === undefined) {
@@ -766,9 +852,12 @@ export default function App() {
       <SettingsScreen
         settings={settings}
         checking={checking}
+        update={update}
         onBack={() => setScreen('home')}
         onTest={test}
         onCheckUpdate={checkUpdate}
+        onUpdateClose={() => setUpdate(null)}
+        onUpdateRetry={retryUpdate}
       />
     );
   }
@@ -828,7 +917,7 @@ export default function App() {
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={[s.header, { paddingTop: TOP }]}>
         <View style={{ flex: 1 }}>
-          <Text style={s.brand}>TaskPair</Text>
+          <Text style={s.brand}>PairList</Text>
           <Text style={s.headerSub} numberOfLines={1}>
             {settings.me}  ·  v{APP_VERSION}
           </Text>
@@ -914,6 +1003,8 @@ export default function App() {
           onClose={() => setEditing(null)}
         />
       ) : null}
+
+      <UpdateModal update={update} onClose={() => setUpdate(null)} onRetry={retryUpdate} />
     </View>
   );
 }
@@ -1217,6 +1308,30 @@ const s = StyleSheet.create({
     ...SHADOW,
   },
   pairName: { fontSize: 17, fontWeight: '700', color: COLORS.text },
+  modalWrap: {
+    flex: 1,
+    backgroundColor: 'rgba(30,27,75,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    width: '100%',
+    backgroundColor: 'rgba(255,255,255,0.96)',
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: COLORS.glassLine,
+    ...SHADOW,
+  },
+  progressTrack: {
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(91,92,230,0.15)',
+    overflow: 'hidden',
+    marginTop: 12,
+  },
+  progressFill: { height: 10, borderRadius: 5, backgroundColor: COLORS.primary },
   editorBar: {
     alignItems: 'center',
     justifyContent: 'center',
