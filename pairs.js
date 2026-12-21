@@ -202,8 +202,9 @@ export function useSpaces(settings, onMeta, onNewTask) {
   useEffect(() => {
     if (!meId) return undefined;
     let active = true;
+    const pending = settings.pairs.filter((p) => p.status === 'pending');
     const pull = () => {
-      settings.pairs.forEach((p) => {
+      pending.forEach((p) => {
         getDoc(metaRef(p.space))
           .then((snap) => {
             if (active && snap.exists() && cb.current.onMeta) cb.current.onMeta(p.space, snap.data());
