@@ -64,8 +64,10 @@ async function doSync(tasks, myId) {
 
     const body = t.notes ? t.notes : t.createdBy ? `From ${t.createdBy}` : 'Task reminder';
     try {
+      const first = (t.items || [])[0];
+      const label = t.title || (first && first.text) || 'Task reminder';
       await Notifications.scheduleNotificationAsync({
-        content: { title: t.title || 'Task reminder', body, sound: 'default', data: { taskId: t.id } },
+        content: { title: label, body, sound: 'default', data: { taskId: t.id } },
         trigger,
       });
     } catch (e) {

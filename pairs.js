@@ -1,5 +1,6 @@
 // Storage, Firestore operations and the live-sync hook for multi-person pairing.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   collection,
@@ -221,11 +222,16 @@ export function useSpaces(settings, onMeta, onNewTask) {
         () => {}
       )
     );
-    const timer = setInterval(pull, 3000);
+    const timer = setInterval(pull, 1500);
     pull();
+    // Check again as soon as the app comes back to the screen.
+    const appSub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') pull();
+    });
     return () => {
       active = false;
       clearInterval(timer);
+      appSub.remove();
       unsubs.forEach((u) => u());
     };
   }, [metaKey, meId]);

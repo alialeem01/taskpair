@@ -28,6 +28,13 @@ export function snapshotTasks(tasks) {
   return out;
 }
 
+// Text used for notifications. Checklists have no title, so use the first item.
+function taskLabel(t) {
+  if (t.title) return t.title;
+  const first = (t.items || [])[0];
+  return first && first.text ? first.text : 'Checklist';
+}
+
 // Lists notifications for ticks that are new since the previous snapshot.
 // isSelfTap(key) lets the foreground screen skip ticks the user made here.
 export function findCheckEvents(prev, tasks, meId, isSelfTap) {
@@ -45,7 +52,7 @@ export function findCheckEvents(prev, tasks, meId, isSelfTap) {
       if (t.assigneeId === meId && t.createdById !== meId) {
         events.push({
           title: `New ${t.type === 'checklist' ? 'checklist' : 'task'} from ${t.createdBy || 'Partner'}`,
-          body: t.title || '',
+          body: taskLabel(t),
         });
       }
       return;
@@ -58,14 +65,15 @@ export function findCheckEvents(prev, tasks, meId, isSelfTap) {
     if (newly.length) {
       const doneCount = all.filter((it) => after.items[it.id]).length;
       const who = t.assignee || 'Someone';
+      const label = taskLabel(t);
       const body =
         newly.length === 1
-          ? `${t.title}: ${newly[0].text} (${doneCount}/${all.length})`
-          : `${t.title}: ${newly.length} items checked (${doneCount}/${all.length})`;
+          ? `${label}: ${newly[0].text} (${doneCount}/${all.length})`
+          : `${label}: ${newly.length} items checked (${doneCount}/${all.length})`;
       events.push({ title: `${who} checked ${newly.length === 1 ? 'an item' : 'items'}`, body });
     }
     if (after.done && !before.done && !selfTap('t:' + key)) {
-      events.push({ title: `${t.assignee || 'Someone'} completed the task`, body: t.title || '' });
+      events.push({ title: `${t.assignee || 'Someone'} completed the task`, body: taskLabel(t) });
     }
   });
   return events;

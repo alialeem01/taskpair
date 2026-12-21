@@ -159,14 +159,21 @@ function FirstRunScreen({ onContinue }) {
 
 function AcceptScreen({ invite, settings, onAccept, onDecline }) {
   const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
   const needsName = !settings;
 
-  function accept() {
+  async function accept() {
+    if (busy) return;
     if (needsName && !name.trim()) {
       Alert.alert('Name needed', 'Enter your name.');
       return;
     }
-    onAccept(name.trim());
+    setBusy(true);
+    try {
+      await onAccept(name.trim());
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -189,8 +196,12 @@ function AcceptScreen({ invite, settings, onAccept, onDecline }) {
           <Text style={s.help}>You will appear as {settings.me}.</Text>
         )}
 
-        <TouchableOpacity style={s.btnPrimary} onPress={accept}>
-          <Text style={s.btnPrimaryText}>Accept</Text>
+        <TouchableOpacity style={[s.btnPrimary, busy && { opacity: 0.6 }]} onPress={accept} disabled={busy}>
+          {busy ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Text style={s.btnPrimaryText}>Accept</Text>
+          )}
         </TouchableOpacity>
         <TouchableOpacity style={s.btnGhostWide} onPress={onDecline}>
           <Text style={s.btnGhostText}>Decline</Text>
@@ -412,8 +423,8 @@ function Editor({ task, settings, onClose }) {
     }
     const data = {
       type: kind,
-      // A checklist has no separate title: its first item is the title.
-      title: kind === 'checklist' ? pending[0].text : t,
+      // A checklist has no title. Only its items are shown.
+      title: kind === 'checklist' ? '' : t,
       notes: '',
       items: pending.map((i) => ({ id: i.id, text: i.text, done: !!i.done, doneAt: i.doneAt || null })),
       remindAt: remindAt || null,
@@ -431,7 +442,7 @@ function Editor({ task, settings, onClose }) {
             target.space,
             target.id,
             `${settings.me} sent you a ${kind === 'checklist' ? 'checklist' : 'task'}`,
-            kind === 'checklist' ? `Checklist: ${data.title}` : data.title || '',
+            kind === 'checklist' ? `Checklist: ${pending.length} items` : data.title || '',
             {}
           ).catch(() => {});
         }
@@ -1010,7 +1021,9 @@ export default function App() {
             {done ? <Text style={s.checkMark}>✓</Text> : null}
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
-            <Text style={[s.cardTitle, done && s.strike]}>{t.title}</Text>
+            {t.type === 'checklist' ? null : (
+              <Text style={[s.cardTitle, done && s.strike]}>{t.title}</Text>
+            )}
             <Text style={s.meta}>
               From {t.createdBy} to {t.assignee}
             </Text>

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dovo",
     "slug": "taskpair",
-    "version": "1.6.0",
+    "version": "1.6.1",
     "scheme": "taskpair",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "com.taskpair.app",
-      "versionCode": 9,
+      "versionCode": 10,
       "permissions": [
         "android.permission.SCHEDULE_EXACT_ALARM",
         "android.permission.REQUEST_INSTALL_PACKAGES"
