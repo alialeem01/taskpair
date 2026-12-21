@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Duodo invitation</title>
+<title>Dovo invitation</title>
 <style>
   :root { --bg:#EEF2FF; --card:#FFFFFF; --fg:#1B2330; --muted:#667085; --accent:#4F5BD5; --line:#DDE2F0; --warn:#FFF4D6; }
   @media (prefers-color-scheme: dark) {
@@ -22,17 +22,17 @@
 </head>
 <body>
 <main>
-  <h1>Duodo invitation</h1>
+  <h1>Dovo invitation</h1>
   <p id="msg">Checking invitation...</p>
 
   <div id="box" hidden>
     <div id="install-note" class="notice" hidden>
-      Duodo does not seem to be installed yet. Download and install it, then come back and tap this same invitation link again.
+      Dovo does not seem to be installed yet. Download and install it, then come back and tap this same invitation link again.
     </div>
-    <a id="open" class="btn" href="#">Open in Duodo</a>
+    <a id="open" class="btn" href="#">Open in Dovo</a>
     <a id="dl" class="btn ghost" href="#">Download the app</a>
     <p class="muted">Does the button do nothing? Open this page in Chrome, or <a id="direct" href="#">try this link</a>.</p>
-    <p class="muted">Still not working? Copy this page's address, open Duodo, go to People and choose Paste an invitation link.</p>
+    <p class="muted">Still not working? Copy this page's address, open Dovo, go to People and choose Paste an invitation link.</p>
   </div>
 </main>
 
@@ -51,7 +51,7 @@
     return;
   }
 
-  msg.textContent = f + ' invited you to share tasks and reminders in Duodo.';
+  msg.textContent = f + ' invited you to share tasks and reminders in Dovo.';
   var qs = 'c=' + encodeURIComponent(c) + '&f=' + encodeURIComponent(f);
   var back = location.origin + location.pathname + '?' + qs + '&install=1';
 

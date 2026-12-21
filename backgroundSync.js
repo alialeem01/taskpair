@@ -36,11 +36,21 @@ export function findCheckEvents(prev, tasks, meId, isSelfTap) {
   const next = snapshotTasks(tasks);
   const selfTap = isSelfTap || (() => false);
   (tasks || []).forEach((t) => {
-    if (t.createdById !== meId || t.assigneeId === meId) return;
     const key = (t.space || '') + ':' + t.id;
     const before = prev[key];
     const after = next[key];
-    if (!before || !after) return;
+    if (!after) return;
+    // A new task or checklist that a partner assigned to me.
+    if (!before) {
+      if (t.assigneeId === meId && t.createdById !== meId) {
+        events.push({
+          title: `New ${t.type === 'checklist' ? 'checklist' : 'task'} from ${t.createdBy || 'Partner'}`,
+          body: t.title || '',
+        });
+      }
+      return;
+    }
+    if (t.createdById !== meId || t.assigneeId === meId) return;
     const all = t.items || [];
     const newly = all.filter(
       (it) => after.items[it.id] && !before.items[it.id] && !selfTap('i:' + key + ':' + it.id)

@@ -1,4 +1,4 @@
-# Duodo push notifications setup (Firebase + Expo)
+# Dovo push notifications setup (Firebase + Expo)
 
 Instant background push uses the Expo Push Service, which sends to Android through Firebase Cloud Messaging (FCM).
 
@@ -7,7 +7,7 @@ Instant background push uses the Expo Push Service, which sends to Android throu
 Use the existing project `checklist-app-3c6a4`.
 
 1. Project settings (gear) > General > Your apps > Add app > Android.
-2. Android package name: `com.taskpair.app`. Nickname: `Duodo`. Tap Register app.
+2. Android package name: `com.taskpair.app`. Nickname: `Dovo`. Tap Register app.
 3. Tap Download `google-services.json`. Keep this file.
 4. Project settings > Service accounts > Generate new private key > Generate key. Keep this JSON file private.
 5. Optional check: Firebase Console > Project settings > Cloud Messaging. Make sure Cloud Messaging API (V1) is enabled.
@@ -15,7 +15,7 @@ Use the existing project `checklist-app-3c6a4`.
 ## 2. Expo (https://expo.dev)
 
 1. Create a free Expo account or sign in.
-2. Create a project (any name, for example `duodo`).
+2. Create a project (any name, for example `dovo`).
 3. Open the project > Project settings > General > copy the Project ID (a UUID such as `1a2b3c4d-...`).
 4. Paste that ID into `pushConfig.js`:
    `export const EAS_PROJECT_ID = 'your-project-id';`
@@ -31,8 +31,8 @@ Use the existing project `checklist-app-3c6a4`.
 
 ## Test
 
-1. Open Duodo on the assigner phone and allow notifications. It registers its push token.
-2. Close Duodo on the assigner phone.
+1. Open Dovo on the assigner phone and allow notifications. It registers its push token.
+2. Close Dovo on the assigner phone.
 3. Tick an item on the assignee phone. The assigner phone gets the notification within seconds.
 
 If push does not arrive, the app falls back to the 15 minute background check.

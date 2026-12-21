@@ -13,7 +13,7 @@ export function buildInviteLink(space, from) {
 
 export function buildInviteMessage(space, from) {
   return (
-    from + ' invited you to share tasks in Duodo.\n\n' +
+    from + ' invited you to share tasks in Dovo.\n\n' +
     'Tap this link on your Android phone: ' + buildInviteLink(space, from) + '\n\n' +
     'If the app is not installed, the page lets you download it. Install it, then tap the link again.'
   );

@@ -197,9 +197,20 @@ export function useSpaces(settings, onMeta, onNewTask) {
     return () => unsubs.forEach((u) => u());
   }, [spacesKey, meId]);
 
-  // Pair status (joined / unpaired)
+  // Pair status (joined / unpaired). The live listener gives fast updates;
+  // a short poll backs it up so an accepted invitation shows up at once.
   useEffect(() => {
     if (!meId) return undefined;
+    let active = true;
+    const pull = () => {
+      settings.pairs.forEach((p) => {
+        getDoc(metaRef(p.space))
+          .then((snap) => {
+            if (active && snap.exists() && cb.current.onMeta) cb.current.onMeta(p.space, snap.data());
+          })
+          .catch(() => {});
+      });
+    };
     const unsubs = settings.pairs.map((p) =>
       onSnapshot(
         metaRef(p.space),
@@ -209,7 +220,13 @@ export function useSpaces(settings, onMeta, onNewTask) {
         () => {}
       )
     );
-    return () => unsubs.forEach((u) => u());
+    const timer = setInterval(pull, 3000);
+    pull();
+    return () => {
+      active = false;
+      clearInterval(timer);
+      unsubs.forEach((u) => u());
+    };
   }, [metaKey, meId]);
 
   const tasks = useMemo(

@@ -58,5 +58,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
-            gh release create "$TAG" "$APK" --title "TaskPair $TAG" --notes "TaskPair version $VERSION" --target "$GITHUB_SHA"
+            gh release create "$TAG" "$APK" --title "Dovo $TAG" --notes "Dovo version $VERSION" --target "$GITHUB_SHA"
           fi

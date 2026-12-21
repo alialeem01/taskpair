@@ -13,6 +13,7 @@ import {
   Share,
   Linking,
   ActivityIndicator,
+  BackHandler,
 } from 'react-native';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -138,7 +139,7 @@ function FirstRunScreen({ onContinue }) {
         contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 }}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={s.h1}>Welcome to Duodo</Text>
+        <Text style={s.h1}>Welcome to Dovo</Text>
         <Text style={s.help}>
           Shared lists and reminders for two or more people. Enter your name to start.
         </Text>
@@ -345,7 +346,7 @@ function SettingsScreen({ settings, checking, update, onBack, onTest, onCheckUpd
         <Text style={s.help}>Signed in as {settings.me}</Text>
 
         <Text style={s.label}>Version</Text>
-        <Text style={s.help}>You have Duodo v{APP_VERSION}.</Text>
+        <Text style={s.help}>You have Dovo v{APP_VERSION}.</Text>
         <TouchableOpacity style={s.btnGhostWide} onPress={onCheckUpdate} disabled={checking}>
           {checking ? (
             <ActivityIndicator size="small" color={COLORS.primary} />
@@ -411,7 +412,8 @@ function Editor({ task, settings, onClose }) {
     }
     const data = {
       type: kind,
-      title: kind === 'checklist' ? t || pending[0].text : t,
+      // A checklist has no separate title: its first item is the title.
+      title: kind === 'checklist' ? pending[0].text : t,
       notes: '',
       items: pending.map((i) => ({ id: i.id, text: i.text, done: !!i.done, doneAt: i.doneAt || null })),
       remindAt: remindAt || null,
@@ -423,6 +425,16 @@ function Editor({ task, settings, onClose }) {
       if (isNew) {
         const target = options.find((o) => o.key === assignKey) || options[0];
         res = await addTask(settings, target, data);
+        // Tell the assignee at once when push is set up.
+        if (res !== 'timeout' && target.id !== settings.meId) {
+          sendPush(
+            target.space,
+            target.id,
+            `${settings.me} sent you a ${kind === 'checklist' ? 'checklist' : 'task'}`,
+            kind === 'checklist' ? `Checklist: ${data.title}` : data.title || '',
+            {}
+          ).catch(() => {});
+        }
       } else {
         res = await editTask(task, data);
       }
@@ -646,14 +658,7 @@ export default function App() {
     }
   }
 
-  function handleNewTask(t) {
-    const cur = settingsRef.current;
-    if (cur && t.assigneeId === cur.meId && t.createdById !== cur.meId) {
-      notifyNow('New task from ' + t.createdBy, t.title || '');
-    }
-  }
-
-  const { tasks, status, error } = useSpaces(settings || null, handleMeta, handleNewTask);
+  const { tasks, status, error } = useSpaces(settings || null, handleMeta);
 
   const meId = settings ? settings.meId : '';
 
@@ -736,6 +741,22 @@ export default function App() {
     };
   }, []);
 
+  // Android hardware back: go back to the home screen instead of leaving the app.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (invite) {
+        setInvite(null);
+        return true;
+      }
+      if (screen !== 'home') {
+        setScreen('home');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [invite, screen]);
+
   async function inviteSomeone() {
     try {
       const next = await createInvite(settingsRef.current);
@@ -790,7 +811,7 @@ export default function App() {
     try {
       const ok = await setupNotifications();
       if (!ok) {
-        Alert.alert('Notifications are off', 'Allow notifications for Duodo in system settings.');
+        Alert.alert('Notifications are off', 'Allow notifications for Dovo in system settings.');
         return;
       }
       await scheduleTest();
@@ -808,7 +829,7 @@ export default function App() {
     const timer = setTimeout(() => ctrl.abort(), 12000);
     try {
       const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Duodo-Android' },
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Dovo-Android' },
         signal: ctrl.signal,
       });
       if (res.status === 404) {
@@ -1048,22 +1069,10 @@ export default function App() {
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={[s.header, { paddingTop: TOP }]}>
         <View style={{ flex: 1 }}>
-          <Text style={s.brand}>Duodo</Text>
+          <Text style={s.brand}>Dovo</Text>
           <Text style={s.headerSub} numberOfLines={1}>
             {settings.me}  ·  v{APP_VERSION}
           </Text>
-          <TouchableOpacity
-            style={s.updateLink}
-            onPress={checkUpdate}
-            disabled={checking}
-            accessibilityLabel="Check for updates"
-          >
-            {checking ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
-            ) : (
-              <Text style={s.updateBtnText}>Check update</Text>
-            )}
-          </TouchableOpacity>
         </View>
         <TouchableOpacity style={s.pillBtn} onPress={() => setScreen('people')}>
           <Text style={s.pillBtnText}>People</Text>
@@ -1168,20 +1177,6 @@ const s = StyleSheet.create({
   },
   brand: { fontSize: 26, fontWeight: '800', color: COLORS.text, letterSpacing: 0.2 },
   headerSub: { fontSize: 12, color: COLORS.muted, marginTop: 3, fontWeight: '500' },
-  updateLink: {
-    alignSelf: 'flex-start',
-    borderWidth: 1,
-    borderColor: COLORS.glassLine,
-    backgroundColor: 'rgba(255,255,255,0.5)',
-    borderRadius: 12,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    marginTop: 6,
-    minWidth: 78,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  updateBtnText: { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
   pillBtn: {
     borderWidth: 1,
     borderColor: COLORS.glassLine,
