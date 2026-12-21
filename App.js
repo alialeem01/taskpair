@@ -14,6 +14,7 @@ import {
   Linking,
   ActivityIndicator,
   BackHandler,
+  AppState,
 } from 'react-native';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -37,13 +38,15 @@ import {
   assigneeOptions,
 } from './pairs';
 import { buildInviteMessage, parseInvite } from './invite';
-import { registerPush, sendPush } from './push';
+import { registerPush, sendPush, pushConfigured } from './push';
 import {
   registerBackgroundSync,
   loadSeen,
   saveSeen,
   snapshotTasks,
   findCheckEvents,
+  taskLabel,
+  taskKind,
 } from './backgroundSync';
 import { REPEATS, uid, fmt, isDoneNow, itemDone } from './helpers';
 import appConfig from './app.json';
@@ -292,67 +295,67 @@ function PeopleScreen({ settings, onBack, onInvite, onShareAgain, onUnpair, onJo
 }
 
 // In-app update progress. The app downloads the new APK itself and opens the Android installer.
-function UpdateModal({ update, onClose, onRetry, onBrowser }) {
+// It shows as a small banner, so the update runs in the background while the app stays usable.
+function UpdateBanner({ update, onClose, onRetry, onBrowser, bottomOffset }) {
   if (!update) return null;
-  const busy = update.stage === 'download';
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => { if (!busy) onClose(); }}>
-      <View style={s.modalWrap}>
-        <View style={s.modalCard}>
-          <Text style={s.cardTitle}>
-            {update.stage === 'error' ? 'Update failed' : update.stage === 'install' ? 'Last step' : 'Updating app'}
+    <View style={[s.updateBanner, { bottom: bottomOffset || 24 }]}>
+      <View style={s.updateHead}>
+        <Text style={s.updateTitle}>
+          {update.stage === 'error'
+            ? 'Update failed'
+            : update.stage === 'install'
+              ? 'Last step'
+              : 'Updating app in the background'}
+        </Text>
+        {update.stage !== 'error' ? (
+          <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Text style={s.updateHide}>Hide</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      {update.stage === 'download' ? (
+        <>
+          <Text style={s.meta}>
+            Downloading version {update.version}… {update.percent}%. You can keep using the app.
           </Text>
-          {update.stage === 'download' ? (
-            <>
-              <Text style={s.meta}>Downloading version {update.version} inside the app… {update.percent}%</Text>
-              <View style={s.progressTrack}>
-                <View style={[s.progressFill, { width: update.percent + '%' }]} />
-              </View>
-              <Text style={s.help}>Keep the app open. The download runs in the app, not in the browser.</Text>
-            </>
-          ) : null}
-          {update.stage === 'install' ? (
-            <Text style={s.meta}>
-              Download complete. The Android installer opened. Tap Install there to finish the update. The app
-              restarts with the new version.
-            </Text>
-          ) : null}
-          {update.stage === 'error' ? (
-            <Text style={s.meta}>{update.error || 'Could not download the update.'}</Text>
-          ) : null}
-          {update.stage === 'error' ? (
-            <>
-              <TouchableOpacity style={s.btnPrimary} onPress={onRetry}>
-                <Text style={s.btnPrimaryText}>Try again</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={s.btnGhostWide} onPress={onBrowser}>
-                <Text style={s.btnGhostText}>Open download page in browser</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={s.btnGhostWide} onPress={onClose}>
-                <Text style={s.btnGhostText}>Close</Text>
-              </TouchableOpacity>
-            </>
-          ) : null}
-          {update.stage === 'install' ? (
-            <TouchableOpacity style={s.btnGhostWide} onPress={onClose}>
+          <View style={s.progressTrack}>
+            <View style={[s.progressFill, { width: update.percent + '%' }]} />
+          </View>
+        </>
+      ) : null}
+      {update.stage === 'install' ? (
+        <Text style={s.meta}>Download complete. Tap Install in the Android installer to finish.</Text>
+      ) : null}
+      {update.stage === 'error' ? (
+        <>
+          <Text style={s.meta}>{update.error || 'Could not download the update.'}</Text>
+          <View style={s.updateBtns}>
+            <TouchableOpacity style={s.updateBtn} onPress={onRetry}>
+              <Text style={s.btnGhostText}>Try again</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={s.updateBtn} onPress={onBrowser}>
+              <Text style={s.btnGhostText}>Browser</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={s.updateBtn} onPress={onClose}>
               <Text style={s.btnGhostText}>Close</Text>
             </TouchableOpacity>
-          ) : null}
-        </View>
-      </View>
-    </Modal>
+          </View>
+        </>
+      ) : null}
+    </View>
   );
 }
 
 // ---------------------------------------------------------------- Settings
 
-function SettingsScreen({ settings, checking, update, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry, onUpdateBrowser }) {
+function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry, onUpdateBrowser }) {
   return (
     <View style={s.root}>
       <Backdrop />
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <ScreenBar title="Settings" onBack={onBack} />
-      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 48 }}>
+      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 }}>
         <Text style={s.label}>Account</Text>
         <Text style={s.help}>Signed in as {settings.me}</Text>
 
@@ -367,11 +370,24 @@ function SettingsScreen({ settings, checking, update, onBack, onTest, onCheckUpd
         </TouchableOpacity>
 
         <Text style={s.label}>Notifications</Text>
+        <Text style={s.help}>
+          {!pushReady
+            ? 'Instant push is not set up in this build. Alerts can be up to 15 minutes late.'
+            : pushOn
+              ? 'Instant push is on for this phone. Alerts arrive in seconds.'
+              : 'Instant push is off. Allow notifications in system settings, then open the app again.'}
+        </Text>
         <TouchableOpacity style={s.btnGhostWide} onPress={onTest}>
           <Text style={s.btnGhostText}>Send test reminder (10 s)</Text>
         </TouchableOpacity>
       </ScrollView>
-      <UpdateModal update={update} onClose={onUpdateClose} onRetry={onUpdateRetry} onBrowser={onUpdateBrowser} />
+      <UpdateBanner
+        update={update}
+        onClose={onUpdateClose}
+        onRetry={onUpdateRetry}
+        onBrowser={onUpdateBrowser}
+        bottomOffset={24}
+      />
     </View>
   );
 }
@@ -691,13 +707,21 @@ export default function App() {
   useEffect(() => {
     if (!settingsKey) return undefined;
     let active = true;
-    registerPush(settingsRef.current)
-      .then((tok) => {
-        if (active) setPushOn(!!tok);
-      })
-      .catch(() => {});
+    const run = () => {
+      registerPush(settingsRef.current)
+        .then((tok) => {
+          if (active) setPushOn(!!tok);
+        })
+        .catch(() => {});
+    };
+    run();
+    // Try again when the app comes back, for example after the user allows notifications.
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') run();
+    });
     return () => {
       active = false;
+      sub.remove();
     };
   }, [settingsKey]);
 
@@ -964,6 +988,8 @@ export default function App() {
         settings={settings}
         checking={checking}
         update={update}
+        pushOn={pushOn}
+        pushReady={pushConfigured()}
         onBack={() => setScreen('home')}
         onTest={test}
         onCheckUpdate={checkUpdate}
@@ -1007,9 +1033,13 @@ export default function App() {
               try {
                 await toggleTask(t);
                 if (!done && t.createdById !== meId) {
-                  sendPush(t.space, t.createdById, `${t.assignee || settings.me} completed the task`, t.title || '', {
-                    taskId: t.id,
-                  }).catch(() => {});
+                  sendPush(
+                    t.space,
+                    t.createdById,
+                    `${t.assignee || settings.me} completed the ${taskKind(t)}`,
+                    taskLabel(t),
+                    { taskId: t.id }
+                  ).catch(() => {});
                 }
               } catch (e) {
                 showAlert(e);
@@ -1058,7 +1088,7 @@ export default function App() {
                       t.space,
                       t.createdById,
                       `${t.assignee || settings.me} checked an item`,
-                      `${t.title}: ${it.text} (${doneCount}/${all.length})`,
+                      `${taskLabel(t)}: ${it.text} (${doneCount}/${all.length})`,
                       { taskId: t.id }
                     ).catch(() => {});
                   }
@@ -1067,7 +1097,9 @@ export default function App() {
                 }
               }}
             >
-              <View style={[s.subCheck, d && s.checkOn]}>{d ? <Text style={s.subMark}>✓</Text> : null}</View>
+              <View style={[s.subCheck, d && s.checkOn]}>
+                <Text style={[s.subMark, !d && s.subMarkSample]}>✓</Text>
+              </View>
               <Text style={[s.subText, d && s.strike]}>{it.text}</Text>
             </TouchableOpacity>
           );
@@ -1143,7 +1175,13 @@ export default function App() {
         />
       ) : null}
 
-      <UpdateModal update={update} onClose={() => setUpdate(null)} onRetry={retryUpdate} onBrowser={openUpdateInBrowser} />
+      <UpdateBanner
+        update={update}
+        onClose={() => setUpdate(null)}
+        onRetry={retryUpdate}
+        onBrowser={openUpdateInBrowser}
+        bottomOffset={110}
+      />
     </View>
   );
 }
@@ -1389,18 +1427,19 @@ const s = StyleSheet.create({
   },
   checkOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   checkMark: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  subRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, marginLeft: 40 },
+  subRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, marginLeft: 40, paddingVertical: 6, minHeight: 36 },
   subCheck: {
-    width: 20,
-    height: 20,
-    borderRadius: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 7,
     borderWidth: 2,
     borderColor: COLORS.primary,
     backgroundColor: 'rgba(255,255,255,0.65)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  subMark: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  subMark: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  subMarkSample: { color: 'rgba(91,92,230,0.3)' },
   subText: { fontSize: 15, color: COLORS.text, flex: 1 },
   fab: {
     position: 'absolute',
@@ -1458,6 +1497,31 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.glassLine,
     ...SHADOW,
+  },
+  updateBanner: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    backgroundColor: 'rgba(255,255,255,0.97)',
+    borderRadius: 20,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.glassLine,
+    ...SHADOW,
+    elevation: 12,
+    zIndex: 30,
+  },
+  updateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  updateTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text, flex: 1 },
+  updateHide: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  updateBtns: { flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' },
+  updateBtn: {
+    borderWidth: 1,
+    borderColor: COLORS.glassLine,
+    backgroundColor: 'rgba(255,255,255,0.7)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   progressTrack: {
     height: 10,

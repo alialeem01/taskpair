@@ -29,10 +29,15 @@ export function snapshotTasks(tasks) {
 }
 
 // Text used for notifications. Checklists have no title, so use the first item.
-function taskLabel(t) {
+export function taskLabel(t) {
   if (t.title) return t.title;
   const first = (t.items || [])[0];
   return first && first.text ? first.text : 'Checklist';
+}
+
+// "task" or "checklist", for message text.
+export function taskKind(t) {
+  return t.type === 'checklist' || (t.items || []).length ? 'checklist' : 'task';
 }
 
 // Lists notifications for ticks that are new since the previous snapshot.
@@ -51,7 +56,7 @@ export function findCheckEvents(prev, tasks, meId, isSelfTap) {
     if (!before) {
       if (t.assigneeId === meId && t.createdById !== meId) {
         events.push({
-          title: `New ${t.type === 'checklist' ? 'checklist' : 'task'} from ${t.createdBy || 'Partner'}`,
+          title: `New ${taskKind(t)} from ${t.createdBy || 'Partner'}`,
           body: taskLabel(t),
         });
       }
@@ -73,7 +78,7 @@ export function findCheckEvents(prev, tasks, meId, isSelfTap) {
       events.push({ title: `${who} checked ${newly.length === 1 ? 'an item' : 'items'}`, body });
     }
     if (after.done && !before.done && !selfTap('t:' + key)) {
-      events.push({ title: `${t.assignee || 'Someone'} completed the task`, body: taskLabel(t) });
+      events.push({ title: `${t.assignee || 'Someone'} completed the ${taskKind(t)}`, body: taskLabel(t) });
     }
   });
   return events;

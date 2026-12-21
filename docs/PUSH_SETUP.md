@@ -1,38 +1,47 @@
-# Dovo push notifications setup (Firebase + Expo)
+# Dovo instant push setup (Firebase + Expo)
 
-Instant background push uses the Expo Push Service, which sends to Android through Firebase Cloud Messaging (FCM).
+Instant push uses the Expo Push Service. It sends to Android through Firebase Cloud Messaging (FCM).
+After setup, the assignee gets a notification in seconds when a task is created, and the creator gets one when an item is checked or the task is completed. The app must be closed on the phone that gets the alert.
+
+Never send private keys, service account files, or `google-services.json` in chat.
+You put them in the GitHub repo secrets and on the Expo website yourself.
+
+The code is ready. Push stays off until you do these browser steps and we build a new APK.
 
 ## 1. Firebase console (https://console.firebase.google.com)
 
-Use the existing project `checklist-app-3c6a4`.
+Use your Firebase project (for example `checklist-app-3c6a4`), or create one.
 
-1. Project settings (gear) > General > Your apps > Add app > Android.
+1. Open Project settings (gear) > General > Your apps > Add app > Android.
 2. Android package name: `com.taskpair.app`. Nickname: `Dovo`. Tap Register app.
-3. Tap Download `google-services.json`. Keep this file.
-4. Project settings > Service accounts > Generate new private key > Generate key. Keep this JSON file private.
-5. Optional check: Firebase Console > Project settings > Cloud Messaging. Make sure Cloud Messaging API (V1) is enabled.
+3. Tap Download `google-services.json`. The file goes to your computer only. Keep it there.
+4. Open Project settings > Service accounts > Generate new private key > Generate key. Save this JSON file on your computer. Keep it private.
+5. Open Project settings > Cloud Messaging. Make sure Cloud Messaging API (V1) is enabled.
 
 ## 2. Expo (https://expo.dev)
 
-1. Create a free Expo account or sign in.
+1. Sign in or create a free Expo account.
 2. Create a project (any name, for example `dovo`).
-3. Open the project > Project settings > General > copy the Project ID (a UUID such as `1a2b3c4d-...`).
-4. Paste that ID into `pushConfig.js`:
-   `export const EAS_PROJECT_ID = 'your-project-id';`
-5. Open Project > Credentials > Android (or Project settings > Credentials) > FCM V1 service account key > Upload. Upload the service account JSON from Firebase step 4.
+3. Open the project > Project settings > General > copy the Project ID (a UUID like `1a2b3c4d-...`).
+4. Open the project > Credentials > Android > FCM V1 service account key > Upload. Upload the service account JSON from Firebase step 4. This upload goes straight to Expo. Do not send the file anywhere else.
 
-## 3. Add the Firebase file to the project
+## 3. GitHub repo secrets (https://github.com/alialeem01/taskpair/settings/secrets/actions)
 
-1. Copy `google-services.json` into the project root (`TaskPair-android-app/google-services.json`).
-2. Commit and push to `main`. GitHub Actions builds the APK and publishes the release.
-3. Raise the version in `app.json` (for example 1.5.0 to 1.5.1) if a release with the same version is already published.
+Open Settings > Secrets and variables > Actions > New repository secret. Add these two secrets:
 
-`app.config.js` adds `google-services.json` to the Android build automatically when the file exists.
+1. `GOOGLE_SERVICES_JSON`: open `google-services.json` in Notepad, copy all of the text, and paste it as the secret value.
+2. `EXPO_PUBLIC_EAS_PROJECT_ID`: paste the Expo Project ID from step 2.3.
 
-## Test
+The GitHub Actions build reads these secrets. It writes `google-services.json` and the project ID during the build. They never go into the code or chat.
+Both files are in `.gitignore`, so a local copy is never committed.
 
-1. Open Dovo on the assigner phone and allow notifications. It registers its push token.
-2. Close Dovo on the assigner phone.
-3. Tick an item on the assignee phone. The assigner phone gets the notification within seconds.
+## 4. Build and test
 
-If push does not arrive, the app falls back to the 15 minute background check.
+1. Open https://github.com/alialeem01/taskpair/actions > Build Android APK > Run workflow (branch `main`). Or tell me the secrets are set, and I push a new version.
+2. Install the new APK on both phones. Open Dovo and allow notifications.
+3. Open Settings > Notifications. It must say "Instant push is on for this phone."
+4. Close Dovo on the assigner phone.
+5. Create a task or checklist on the other phone for the assigner. The assigner phone gets the notification within seconds.
+6. Close Dovo on the creator phone. Check an item or complete the task on the assignee phone. The creator phone gets the notification within seconds.
+
+If push does not arrive, the app still uses the 15 minute background check.

@@ -31,7 +31,13 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+
+# push secrets and local Firebase files (set them as GitHub Actions secrets instead)
+google-services.json
+*fcm*service*account*.json
+*firebase-adminsdk*.json
 
 # typescript
 *.tsbuildinfo
