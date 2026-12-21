@@ -943,18 +943,16 @@ export default function App() {
   }
 
   // One combined to-do list: open tasks first (newest on top), completed tasks below.
-  const list = useMemo(() => {
-    const open = tasks
-      .filter((t) => !isDoneNow(t))
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    const done = tasks
-      .filter((t) => isDoneNow(t))
-      .sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-    if (open.length && done.length) {
-      return [...open, { id: '__done_header', sectionHeader: 'Completed' }, ...done];
-    }
-    return done.length ? [{ id: '__done_header', sectionHeader: 'Completed' }, ...done] : open;
-  }, [tasks]);
+  // Do not use a hook here: this code runs after early returns.
+  const openTasks = tasks
+    .filter((t) => !isDoneNow(t))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const doneTasks = tasks
+    .filter((t) => isDoneNow(t))
+    .sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const list = doneTasks.length
+    ? [...openTasks, { id: '__done_header', sectionHeader: 'Completed' }, ...doneTasks]
+    : openTasks;
   const showAlert = (e) => Alert.alert('Could not update', errText(e));
 
   const renderTask = ({ item: t }) => {
