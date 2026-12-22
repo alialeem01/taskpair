@@ -8,6 +8,10 @@ You put them in the GitHub repo secrets and on the Expo website yourself.
 
 The code is ready. Push stays off until you do these browser steps and we build a new APK.
 
+Current status (December 2026): these steps are done. The Expo project is `@alialeem/taskpair`.
+Its Project ID is in `app.json` (`extra.eas.projectId`). The FCM V1 service account key is uploaded to Expo.
+Both GitHub secrets are set. Use this guide again only if you change the Firebase project or the Expo account.
+
 ## 1. Firebase console (https://console.firebase.google.com)
 
 Use your Firebase project (for example `checklist-app-3c6a4`), or create one.
@@ -23,7 +27,7 @@ Use your Firebase project (for example `checklist-app-3c6a4`), or create one.
 1. Sign in or create a free Expo account.
 2. Create a project (any name, for example `dovo`).
 3. Open the project > Project settings > General > copy the Project ID (a UUID like `1a2b3c4d-...`).
-4. Open the project > Credentials > Android > FCM V1 service account key > Upload. Upload the service account JSON from Firebase step 4. This upload goes straight to Expo. Do not send the file anywhere else.
+4. Open the project > Credentials > Android > FCM V1 service account key > Upload. Upload the service account JSON from Firebase step 4. This upload goes straight to Expo. Do not send the file anywhere else. You can also do this from the terminal with `eas credentials -p android`: Google Service Account > Push Notifications (FCM V1) > Upload a new service account key.
 
 ## 3. GitHub repo secrets (https://github.com/alialeem01/taskpair/settings/secrets/actions)
 
