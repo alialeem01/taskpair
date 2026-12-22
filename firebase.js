@@ -1,5 +1,6 @@
+import { AppState } from 'react-native';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { initializeFirestore, getFirestore } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, enableNetwork } from 'firebase/firestore';
 import { firebaseConfig } from './firebaseConfig';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -12,5 +13,10 @@ try {
   // Already initialised (fast refresh). Reuse it.
   db = getFirestore(app);
 }
+
+// Reconnect at once when the app comes back to the screen.
+AppState.addEventListener('change', (st) => {
+  if (st === 'active') enableNetwork(db).catch(() => {});
+});
 
 export { db };

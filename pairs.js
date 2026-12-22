@@ -17,6 +17,22 @@ import { randomCode, withTimeout, isDoneNow, itemDone } from './helpers';
 export * from './pairsLogic';
 
 const KEY = 'tp_settings_v2';
+const CACHE_KEY = 'tp_tasks_cache_v1';
+
+// Last known tasks per list, so the list shows at once when the app opens.
+async function loadTaskCache() {
+  try {
+    const raw = await AsyncStorage.getItem(CACHE_KEY);
+    const v = raw ? JSON.parse(raw) : null;
+    return v && typeof v === 'object' ? v : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveTaskCache(bySpace) {
+  AsyncStorage.setItem(CACHE_KEY, JSON.stringify(bySpace)).catch(() => {});
+}
 
 const metaRef = (space) => doc(db, 'spaces', space, 'meta', 'state');
 const taskRef = (t) => doc(db, 'spaces', t.space, 'tasks', t.id);
@@ -163,12 +179,32 @@ export function useSpaces(settings, onMeta, onNewTask) {
   const spacesKey = spaces.join(',');
   const metaKey = settings ? settings.pairs.map((p) => p.space + ':' + p.status).join(',') : '';
 
+  const cacheRef = useRef({});
+
+  // Show the last known tasks at once, before the network answers.
+  useEffect(() => {
+    if (!meId) return undefined;
+    let active = true;
+    loadTaskCache().then((c) => {
+      if (!active) return;
+      const kept = {};
+      spaces.forEach((sp) => {
+        if (Array.isArray(c[sp])) kept[sp] = c[sp];
+      });
+      if (!Object.keys(kept).length) return;
+      cacheRef.current = { ...kept, ...cacheRef.current };
+      setBySpace((prev) => ({ ...kept, ...prev }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [meId]);
+
   // Task lists
   useEffect(() => {
     if (!meId) return undefined;
     const loaded = {};
     const first = {};
-    setBySpace({});
     setStatus('connecting');
     setError('');
     const unsubs = spaces.map((sp) => {
@@ -178,6 +214,8 @@ export function useSpaces(settings, onMeta, onNewTask) {
         (snap) => {
           const list = snap.docs.map((d) => ({ ...d.data(), id: d.id, space: sp }));
           setBySpace((prev) => ({ ...prev, [sp]: list }));
+          cacheRef.current = { ...cacheRef.current, [sp]: list };
+          saveTaskCache(cacheRef.current);
           loaded[sp] = true;
           if (spaces.every((s) => loaded[s])) setStatus('ok');
           if (!first[sp]) {

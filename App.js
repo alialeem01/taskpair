@@ -1149,7 +1149,7 @@ export default function App() {
           <Text style={s.bannerText}>Cannot reach the shared list. {error}</Text>
         </View>
       ) : null}
-      {status === 'connecting' ? (
+      {status === 'connecting' && tasks.length === 0 ? (
         <View style={s.banner}>
           <Text style={s.bannerText}>Connecting...</Text>
         </View>
