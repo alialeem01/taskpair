@@ -1024,9 +1024,12 @@ export default function App() {
     const done = isDoneNow(t);
     const items = t.items || [];
     const doneCount = items.filter((i) => itemDone(t, i)).length;
+    // Checklist cards have no big round mark. They complete when all items are ticked.
+    const hasItems = items.length > 0;
     return (
       <TouchableOpacity style={s.card} activeOpacity={0.85} onPress={() => setEditing(t)}>
         <View style={s.cardTop}>
+          {hasItems ? null : (
           <TouchableOpacity
             onPress={async () => {
               selfTapRef.current['t:' + (t.space || '') + ':' + t.id] = Date.now();
@@ -1050,6 +1053,7 @@ export default function App() {
           >
             {done ? <Text style={s.checkMark}>✓</Text> : null}
           </TouchableOpacity>
+          )}
           <View style={{ flex: 1 }}>
             {t.type === 'checklist' ? null : (
               <Text style={[s.cardTitle, done && s.strike]}>{t.title}</Text>
@@ -1081,14 +1085,27 @@ export default function App() {
                 selfTapRef.current['i:' + (t.space || '') + ':' + t.id + ':' + it.id] = Date.now();
                 try {
                   await toggleItem(t, it);
-                  if (!d && t.createdById !== meId) {
-                    const all = t.items || [];
-                    const doneCount = all.filter((x) => x.id === it.id || itemDone(t, x)).length;
+                  const all = t.items || [];
+                  const allDone = all.every((x) => (x.id === it.id ? !d : itemDone(t, x)));
+                  if (allDone !== done) {
+                    // All items ticked: complete the checklist. One item unticked: open it again.
+                    await toggleTask(t);
+                    if (allDone && t.createdById !== meId) {
+                      sendPush(
+                        t.space,
+                        t.createdById,
+                        `${t.assignee || settings.me} completed the ${taskKind(t)}`,
+                        taskLabel(t),
+                        { taskId: t.id }
+                      ).catch(() => {});
+                    }
+                  } else if (!d && t.createdById !== meId) {
+                    const itemCount = all.filter((x) => x.id === it.id || itemDone(t, x)).length;
                     sendPush(
                       t.space,
                       t.createdById,
                       `${t.assignee || settings.me} checked an item`,
-                      `${taskLabel(t)}: ${it.text} (${doneCount}/${all.length})`,
+                      `${taskLabel(t)}: ${it.text} (${itemCount}/${all.length})`,
                       { taskId: t.id }
                     ).catch(() => {});
                   }
@@ -1190,9 +1207,10 @@ export default function App() {
 
 const COLORS = {
   bg: '#EEF2FF',
-  card: 'rgba(255,255,255,0.62)',
+  card: '#FFFFFF',
   glass: 'rgba(255,255,255,0.5)',
   glassLine: 'rgba(255,255,255,0.95)',
+  cardLine: 'rgba(91,92,230,0.12)',
   text: '#1E1B4B',
   muted: '#5B6085',
   primary: '#5B5CE6',
@@ -1220,10 +1238,10 @@ const s = StyleSheet.create({
     marginTop: 8,
     paddingHorizontal: 18,
     paddingBottom: 14,
-    backgroundColor: 'rgba(255,255,255,0.55)',
+    backgroundColor: '#FFFFFF',
     borderRadius: 26,
     borderWidth: 1,
-    borderColor: COLORS.glassLine,
+    borderColor: COLORS.cardLine,
     ...SHADOW,
   },
   brand: { fontSize: 26, fontWeight: '800', color: COLORS.text, letterSpacing: 0.2 },
@@ -1308,7 +1326,7 @@ const s = StyleSheet.create({
     borderColor: 'transparent',
   },
   segOn: {
-    backgroundColor: 'rgba(255,255,255,0.92)',
+    backgroundColor: '#FFFFFF',
     borderColor: COLORS.primary,
     elevation: 2,
     shadowColor: '#3B3FA8',
@@ -1392,7 +1410,7 @@ const s = StyleSheet.create({
     borderRadius: 15,
   },
   tabOn: {
-    backgroundColor: 'rgba(255,255,255,0.92)',
+    backgroundColor: '#FFFFFF',
     elevation: 2,
     shadowColor: '#3B3FA8',
     shadowOpacity: 0.14,
@@ -1407,7 +1425,7 @@ const s = StyleSheet.create({
     padding: 16,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: COLORS.glassLine,
+    borderColor: COLORS.cardLine,
     ...SHADOW,
   },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
@@ -1478,7 +1496,7 @@ const s = StyleSheet.create({
     padding: 16,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: COLORS.glassLine,
+    borderColor: COLORS.cardLine,
     ...SHADOW,
   },
   pairName: { fontSize: 17, fontWeight: '700', color: COLORS.text },
@@ -1491,22 +1509,22 @@ const s = StyleSheet.create({
   },
   modalCard: {
     width: '100%',
-    backgroundColor: 'rgba(255,255,255,0.96)',
+    backgroundColor: '#FFFFFF',
     borderRadius: 24,
     padding: 20,
     borderWidth: 1,
-    borderColor: COLORS.glassLine,
+    borderColor: COLORS.cardLine,
     ...SHADOW,
   },
   updateBanner: {
     position: 'absolute',
     left: 14,
     right: 14,
-    backgroundColor: 'rgba(255,255,255,0.97)',
+    backgroundColor: '#FFFFFF',
     borderRadius: 20,
     padding: 14,
     borderWidth: 1,
-    borderColor: COLORS.glassLine,
+    borderColor: COLORS.cardLine,
     ...SHADOW,
     elevation: 12,
     zIndex: 30,
