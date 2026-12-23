@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { randomCode, withTimeout, isDoneNow, uid } from './helpers';
+import { applyOutbox } from './pairsLogic';
 
 export * from './pairsLogic';
 
