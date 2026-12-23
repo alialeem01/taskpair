@@ -77,6 +77,7 @@ export function findCheckEvents(prev, tasks, meId, isSelfTap) {
         events.push({
           title: `New message from ${c.by || t.assignee || 'Partner'}`,
           body: c.itemText ? `${c.itemText}: ${c.text}` : `${taskLabel(t)}: ${c.text}`,
+          msgId: c.id,
         });
       });
     }

@@ -83,6 +83,15 @@ export function syncReminders(tasks, myId) {
   return chain;
 }
 
+// Message ids that already got an alert (instant push or local), so a message alerts once.
+const alertedMsgs = new Set();
+export function notePushMessage(id) {
+  if (id) alertedMsgs.add(String(id));
+}
+export function pushMessageSeen(id) {
+  return !!id && alertedMsgs.has(String(id));
+}
+
 // Immediate notification (new task arrived while the app is open).
 export async function notifyNow(title, body) {
   try {

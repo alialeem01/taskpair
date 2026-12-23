@@ -21,7 +21,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
-import { setupNotifications, syncReminders, notifyNow, scheduleTest } from './notifications';
+import * as Notifications from 'expo-notifications';
+import { setupNotifications, syncReminders, notifyNow, scheduleTest, notePushMessage, pushMessageSeen } from './notifications';
 import {
   loadSettings,
   saveSettings,
@@ -356,7 +357,7 @@ function UpdateBanner({ update, onClose, onRetry, onBrowser, bottomOffset }) {
   );
 }
 
-// Small dialog for the assignee to send a message about a task, a checklist or one item.
+// Small dialog for the assignee to send a message about a task or one checklist item.
 function MessageModal({ target, onClose, onSend }) {
   const [text, setText] = useState('');
   if (!target) return null;
@@ -786,6 +787,15 @@ export default function App() {
     }
   }, [meId]);
 
+  // Remember messages that came with an instant push, so the app does not alert twice.
+  useEffect(() => {
+    const sub = Notifications.addNotificationReceivedListener((n) => {
+      const d = n && n.request && n.request.content && n.request.content.data;
+      if (d && d.msgId) notePushMessage(d.msgId);
+    });
+    return () => sub.remove();
+  }, []);
+
   // Register this phone's push token in every shared list so partners can reach it instantly.
   const settingsKey = settings && settings.meId
     ? settings.meId + '|' + [settings.selfSpace].concat((settings.pairs || []).map((p) => p.space)).join(',')
@@ -835,8 +845,21 @@ export default function App() {
       const next = snapshotTasks(list);
       seenRef.current = next;
       saveSeen(next);
-      // With push on, the assignee's phone sends the instant push. Skip the local copy.
-      if (!pushOn) events.forEach((ev) => notifyNow(ev.title, ev.body));
+      // With push on, the other phone sends the instant push for ticks. Skip the local copy.
+      // A message always gets an alert: wait a moment for the instant push first,
+      // so the phone does not alert two times for the same message.
+      if (!pushOn) {
+        events.forEach((ev) => notifyNow(ev.title, ev.body));
+      } else {
+        events.forEach((ev) => {
+          if (!ev.msgId) return;
+          setTimeout(() => {
+            if (pushMessageSeen(ev.msgId)) return;
+            notePushMessage(ev.msgId);
+            notifyNow(ev.title, ev.body);
+          }, 8000);
+        });
+      }
     })();
     return () => {
       active = false;
@@ -1130,7 +1153,7 @@ export default function App() {
             userId: fresh.createdById,
             title: `${settings.me} sent a message`,
             body: item ? `${item.text}: ${text}` : `${taskLabel(fresh)}: ${text}`,
-            data: { taskId: fresh.id },
+            data: { taskId: fresh.id, msgId: msg.id },
           }
         : null;
     editTask(fresh, { comments }, push).catch(showAlert);
@@ -1267,7 +1290,7 @@ export default function App() {
             ))}
           </View>
         ) : null}
-        {t.assigneeId === meId ? (
+        {t.assigneeId === meId && !hasItems ? (
           <View style={s.cardActions}>
             <TouchableOpacity style={s.msgBtn} onPress={() => openMessage(t, null)}>
               <Text style={s.msgBtnText}>Send a message</Text>
