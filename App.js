@@ -17,6 +17,7 @@ import {
   AppState,
 } from 'react-native';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
@@ -53,7 +54,12 @@ import appConfig from './app.json';
 
 const APP_VERSION = appConfig.expo.version;
 const UPDATE_REPO = 'alialeem01/taskpair';
-const TOP = (StatusBar.currentHeight || 24) + 8;
+// Top space below the phone status bar. Uses the real safe-area inset,
+// so it is correct on phones that draw the app behind the status bar.
+function useTop() {
+  const insets = useSafeAreaInsets();
+  return (insets.top || StatusBar.currentHeight || 24) + 8;
+}
 
 // Opens the Android date picker, then the time picker. Calls onPicked(timestampMs).
 function pickDateTime(initial, onPicked) {
@@ -109,6 +115,7 @@ function Backdrop() {
 
 // Bar with a Back button and a centered title.
 function ScreenBar({ title, onBack }) {
+  const TOP = useTop();
   return (
     <View style={[s.screenBar, { paddingTop: TOP }]}>
       <TouchableOpacity style={s.backBtn} onPress={onBack} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
@@ -123,6 +130,7 @@ function ScreenBar({ title, onBack }) {
 // ---------------------------------------------------------------- First run
 
 function FirstRunScreen({ onContinue }) {
+  const TOP = useTop();
   const [name, setName] = useState('');
 
   function submit() {
@@ -161,6 +169,7 @@ function FirstRunScreen({ onContinue }) {
 // ---------------------------------------------------------------- Invitation
 
 function AcceptScreen({ invite, settings, onAccept, onDecline }) {
+  const TOP = useTop();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const needsName = !settings;
@@ -443,6 +452,7 @@ function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack,
 // ---------------------------------------------------------------- Editor
 
 function Editor({ task, settings, onClose }) {
+  const TOP = useTop();
   const isNew = !task.id;
   const options = assigneeOptions(settings);
   const defaultTarget = options.find((o) => o.key !== 'me') || options[0];
@@ -705,6 +715,7 @@ function Editor({ task, settings, onClose }) {
 // ---------------------------------------------------------------- App
 
 export default function App() {
+  const TOP = useTop();
   const [settings, setSettings] = useState(undefined); // undefined = loading, null = first run
   const settingsRef = useRef(null);
   const [invite, setInvite] = useState(null); // { space, from } or null
