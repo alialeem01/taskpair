@@ -1106,16 +1106,19 @@ export default function App() {
     };
     const comments = (fresh.comments || []).concat(msg);
     setMsgTarget(null);
-    editTask(fresh, { comments }).catch(showAlert);
-    if (fresh.createdById !== meId) {
-      sendPush(
-        fresh.space,
-        fresh.createdById,
-        `${settings.me} sent a message`,
-        `${taskLabel(fresh)}: ${text}`,
-        { taskId: fresh.id }
-      ).catch(() => {});
-    }
+    selfTapRef.current['m:' + (fresh.space || '') + ':' + fresh.id + ':' + msg.id] = Date.now();
+    // The push is queued with the message, so it is sent when internet is there.
+    const push =
+      fresh.createdById !== meId
+        ? {
+            space: fresh.space,
+            userId: fresh.createdById,
+            title: `${settings.me} sent a message`,
+            body: item ? `${item.text}: ${text}` : `${taskLabel(fresh)}: ${text}`,
+            data: { taskId: fresh.id },
+          }
+        : null;
+    editTask(fresh, { comments }, push).catch(showAlert);
   }
 
   const renderTask = ({ item: t }) => {

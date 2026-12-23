@@ -15,6 +15,7 @@ import {
 import { db } from './firebase';
 import { randomCode, withTimeout, isDoneNow, uid } from './helpers';
 import { applyOutbox } from './pairsLogic';
+import { sendPush } from './push';
 
 export * from './pairsLogic';
 
@@ -149,6 +150,10 @@ export async function flushOutbox() {
       outbox = outbox.filter((o) => o.uid !== op.uid);
       persistOutbox();
       notifyOutbox();
+      // Push that was waiting for internet. Send it once the change is saved.
+      if (op.push && res !== 'drop') {
+        sendPush(op.push.space, op.push.userId, op.push.title, op.push.body, op.push.data).catch(() => {});
+      }
     }
   } finally {
     flushing = false;
@@ -273,10 +278,13 @@ export async function addTask(settings, target, data) {
   return id;
 }
 
-// task comes from the list (it carries .space and .id).
-export async function editTask(task, data) {
+// task comes from the list (it carries .space and .id). push is optional:
+// { space, userId, title, body, data } is sent when the change reaches the server.
+export async function editTask(task, data, push) {
   await ensureOutbox();
-  enqueue({ op: 'edit', space: task.space, taskId: task.id, data: { ...data, updatedAt: Date.now() } });
+  const op = { op: 'edit', space: task.space, taskId: task.id, data: { ...data, updatedAt: Date.now() } };
+  if (push) op.push = push;
+  enqueue(op);
 }
 
 export async function removeTask(task) {

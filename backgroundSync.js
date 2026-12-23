@@ -24,7 +24,11 @@ export function snapshotTasks(tasks) {
     (t.items || []).forEach((it) => {
       if (itemDone(t, it)) items[it.id] = true;
     });
-    out[key] = { done: isDoneNow(t), items };
+    const msgs = {};
+    (t.comments || []).forEach((c) => {
+      if (c && c.id) msgs[c.id] = true;
+    });
+    out[key] = { done: isDoneNow(t), items, msgs };
   });
   return out;
 }
@@ -62,6 +66,19 @@ export function findCheckEvents(prev, tasks, meId, isSelfTap) {
         });
       }
       return;
+    }
+    // New messages from the other person on this task or one of its items.
+    // Old snapshots have no msgs field, so old messages do not ring again.
+    if (before.msgs) {
+      const fresh = (t.comments || []).filter(
+        (c) => c && c.id && !before.msgs[c.id] && c.byId && c.byId !== meId && !selfTap('m:' + key + ':' + c.id)
+      );
+      fresh.forEach((c) => {
+        events.push({
+          title: `New message from ${c.by || t.assignee || 'Partner'}`,
+          body: c.itemText ? `${c.itemText}: ${c.text}` : `${taskLabel(t)}: ${c.text}`,
+        });
+      });
     }
     if (t.createdById !== meId || t.assigneeId === meId) return;
     const all = t.items || [];
