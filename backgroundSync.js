@@ -9,6 +9,7 @@ import { db } from './firebase';
 import { notifyNow } from './notifications';
 import { getSavedPushToken, pushConfigured } from './push';
 import { isDoneNow, itemDone } from './helpers';
+import { flushOutbox } from './pairs';
 
 const SETTINGS_KEY = 'tp_settings_v2';
 const SEEN_KEY = 'tp_seen_v1';
@@ -108,16 +109,22 @@ export async function runBackgroundCheck() {
   if (!raw) return [];
   const settings = JSON.parse(raw);
   if (!settings || !settings.meId || !settings.selfSpace) return [];
+  // Send unsent changes first, so both phones have the latest state.
+  await flushOutbox().catch(() => {});
   const spaces = [settings.selfSpace].concat((settings.pairs || []).map((p) => p.space));
   const tasks = [];
+  let failed = 0;
   for (const sp of spaces) {
     try {
       const snap = await getDocs(collection(db, 'spaces', sp, 'tasks'));
       snap.docs.forEach((d) => tasks.push({ ...d.data(), id: d.id, space: sp }));
     } catch (e) {
-      // Skip a list that cannot be read right now.
+      failed += 1;
     }
   }
+  // Without a full read, keep the old snapshot. An empty list would look like
+  // every task is new on the next run.
+  if (failed) return [];
   const prev = await loadSeen();
   const events = findCheckEvents(prev, tasks, settings.meId, null);
   // With push on, the assignee phone sends the instant push. Only update the saved state.

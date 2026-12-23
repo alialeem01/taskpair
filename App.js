@@ -347,6 +347,54 @@ function UpdateBanner({ update, onClose, onRetry, onBrowser, bottomOffset }) {
   );
 }
 
+// Small dialog for the assignee to send a message about a task, a checklist or one item.
+function MessageModal({ target, onClose, onSend }) {
+  const [text, setText] = useState('');
+  if (!target) return null;
+  const item = target.item;
+  function submit() {
+    const v = text.trim();
+    if (!v) return;
+    setText('');
+    onSend(v);
+  }
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={s.modalWrap}>
+        <View style={s.modalCard}>
+          <Text style={s.modalTitle}>
+            {item ? 'Message about this item' : `Message about this ${target.kind}`}
+          </Text>
+          {item ? (
+            <Text style={s.modalItem} numberOfLines={2}>
+              {item.text}
+            </Text>
+          ) : null}
+          <TextInput
+            style={[s.input, { minHeight: 90, marginTop: 12 }]}
+            value={text}
+            onChangeText={setText}
+            placeholder="Type your message"
+            multiline
+            autoFocus
+          />
+          <View style={s.modalBtns}>
+            <TouchableOpacity style={[s.btnGhost, { flex: 1 }]} onPress={onClose}>
+              <Text style={[s.btnGhostText, { textAlign: 'center' }]}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.btnPrimary, { flex: 1, marginTop: 0, paddingVertical: 13 }]}
+              onPress={submit}
+            >
+              <Text style={s.btnPrimaryText}>Send</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 // ---------------------------------------------------------------- Settings
 
 function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry, onUpdateBrowser }) {
@@ -426,7 +474,7 @@ function Editor({ task, settings, onClose }) {
         ? [...allItems, { id: uid(), text: newItem.trim(), done: false, doneAt: null }]
         : allItems;
     if (kind === 'checklist' && !pending.length) {
-      Alert.alert('Add an item', 'Type at least one check point.');
+      Alert.alert('Add an item', 'Type at least one checklist item.');
       return;
     }
     if (kind === 'task' && !t) {
@@ -496,7 +544,7 @@ function Editor({ task, settings, onClose }) {
     <Modal visible animationType="slide" onRequestClose={onClose}>
       <View style={s.root}>
         <Backdrop />
-        <View style={[s.editorBar, { paddingTop: Math.max(6, (StatusBar.currentHeight || 24) - 4) }]}>
+        <View style={[s.editorBar, { paddingTop: TOP }]}>
           <Text style={s.editorTitle}>{isNew ? 'New' : 'Edit'}</Text>
         </View>
 
@@ -539,11 +587,13 @@ function Editor({ task, settings, onClose }) {
 
           {kind === 'checklist' ? (
             <>
-              <Text style={s.label}>Check points</Text>
+              <Text style={s.label}>Checklist items</Text>
               {items.map((it) => (
                 <View key={it.id} style={s.itemRow}>
-                  <View style={s.subCheck} />
-                  <Text style={[s.itemText, { marginLeft: 10 }]}>{it.text}</Text>
+                  <View style={s.subCheck}>
+                    <Text style={s.subMarkSample}>✓</Text>
+                  </View>
+                  <Text style={s.itemText}>{it.text}</Text>
                   <TouchableOpacity
                     onPress={() => setItems(items.filter((x) => x.id !== it.id))}
                     hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -552,17 +602,26 @@ function Editor({ task, settings, onClose }) {
                   </TouchableOpacity>
                 </View>
               ))}
-              <TextInput
-                style={s.input}
-                value={newItem}
-                onChangeText={setNewItem}
-                placeholder="Add item, then press Enter"
-                onSubmitEditing={addItem}
-                submitBehavior="submit"
-                returnKeyType="done"
-                autoFocus
-              />
-              <Text style={s.help}>Type an item and press Enter to add it.</Text>
+              <View style={s.addRow}>
+                <TextInput
+                  style={[s.input, s.addInput]}
+                  value={newItem}
+                  onChangeText={setNewItem}
+                  placeholder="Add an item"
+                  onSubmitEditing={addItem}
+                  submitBehavior="submit"
+                  returnKeyType="done"
+                  autoFocus
+                />
+                <TouchableOpacity
+                  style={[s.addBtn, !newItem.trim() && { opacity: 0.45 }]}
+                  onPress={addItem}
+                  disabled={!newItem.trim()}
+                >
+                  <Text style={s.addBtnText}>Add</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={s.help}>Type an item, then press Add or Enter.</Text>
             </>
           ) : null}
 
@@ -655,6 +714,7 @@ export default function App() {
   const [editing, setEditing] = useState(null);
   const [checking, setChecking] = useState(false);
   const [update, setUpdate] = useState(null); // in-app update: { stage, percent, version, url, error }
+  const [msgTarget, setMsgTarget] = useState(null); // { task, item, kind } for the message dialog
   const seenRef = useRef(null); // last seen done state per task, to spot items the assignee ticks
   const selfTapRef = useRef({}); // ticks I made here, so I do not notify myself
 
@@ -690,7 +750,7 @@ export default function App() {
   const meId = settings ? settings.meId : '';
 
   useEffect(() => {
-    if (status === 'ok' && meId) syncReminders(tasks, meId);
+    if (meId && (status === 'ok' || tasks.length > 0)) syncReminders(tasks, meId);
   }, [tasks, status, meId]);
 
   useEffect(() => {
@@ -1013,6 +1073,40 @@ export default function App() {
     : openTasks;
   const showAlert = (e) => Alert.alert('Could not update', errText(e));
 
+  const openMessage = (task, item) => {
+    setMsgTarget({ task, item: item || null, kind: taskKind(task) });
+  };
+
+  // The assignee sends a message about the task or one item. It saves through the
+  // outbox, so it works without internet and reaches the creator when synced.
+  function sendMessage(text) {
+    const target = msgTarget;
+    if (!target) return;
+    const fresh = tasks.find((x) => x.id === target.task.id && x.space === target.task.space) || target.task;
+    const item = target.item;
+    const msg = {
+      id: uid(),
+      text,
+      itemId: item ? item.id : '',
+      itemText: item ? item.text : '',
+      by: settings.me,
+      byId: meId,
+      at: Date.now(),
+    };
+    const comments = (fresh.comments || []).concat(msg);
+    setMsgTarget(null);
+    editTask(fresh, { comments }).catch(showAlert);
+    if (fresh.createdById !== meId) {
+      sendPush(
+        fresh.space,
+        fresh.createdById,
+        `${settings.me} sent a message`,
+        `${taskLabel(fresh)}: ${text}`,
+        { taskId: fresh.id }
+      ).catch(() => {});
+    }
+  }
+
   const renderTask = ({ item: t }) => {
     if (t.sectionHeader) {
       return (
@@ -1080,7 +1174,7 @@ export default function App() {
           return (
             <TouchableOpacity
               key={it.id}
-              style={s.subRow}
+              style={[s.subRow, hasItems && s.subRowFlush]}
               onPress={async () => {
                 selfTapRef.current['i:' + (t.space || '') + ':' + t.id + ':' + it.id] = Date.now();
                 try {
@@ -1118,9 +1212,37 @@ export default function App() {
                 <Text style={[s.subMark, !d && s.subMarkSample]}>✓</Text>
               </View>
               <Text style={[s.subText, d && s.strike]}>{it.text}</Text>
+              {t.assigneeId === meId ? (
+                <TouchableOpacity
+                  style={s.itemMsgBtn}
+                  onPress={() => openMessage(t, it)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={s.itemMsgText}>Message</Text>
+                </TouchableOpacity>
+              ) : null}
             </TouchableOpacity>
           );
         })}
+        {(t.comments || []).length ? (
+          <View style={s.msgs}>
+            {(t.comments || []).map((c) => (
+              <View key={c.id} style={s.msg}>
+                {c.itemText ? <Text style={s.msgItem}>On: {c.itemText}</Text> : null}
+                <Text style={s.msgText}>{c.text}</Text>
+                <Text style={s.msgMeta}>
+                  {c.by}
+                  {c.at ? ' · ' + fmt(c.at) : ''}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {t.assigneeId === meId ? (
+          <TouchableOpacity style={s.msgBtn} onPress={() => openMessage(t, null)}>
+            <Text style={s.msgBtnText}>Send a message</Text>
+          </TouchableOpacity>
+        ) : null}
       </TouchableOpacity>
     );
   };
@@ -1164,6 +1286,9 @@ export default function App() {
         data={list}
         keyExtractor={(t) => t.id}
         renderItem={renderTask}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
         contentContainerStyle={{ padding: 16, paddingTop: 14, paddingBottom: 140 }}
         ListEmptyComponent={
           <Text style={[s.help, { textAlign: 'center', marginTop: 40 }]}>
@@ -1199,6 +1324,8 @@ export default function App() {
         onBrowser={openUpdateInBrowser}
         bottomOffset={110}
       />
+
+      <MessageModal target={msgTarget} onClose={() => setMsgTarget(null)} onSend={sendMessage} />
     </View>
   );
 }
@@ -1446,19 +1573,53 @@ const s = StyleSheet.create({
   checkOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   checkMark: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   subRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, marginLeft: 40, paddingVertical: 6, minHeight: 36 },
+  subRowFlush: { marginLeft: 0 },
   subCheck: {
-    width: 22,
-    height: 22,
-    borderRadius: 7,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     borderWidth: 2,
     borderColor: COLORS.primary,
-    backgroundColor: 'rgba(255,255,255,0.65)',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  subMark: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  subMarkSample: { color: 'rgba(91,92,230,0.3)' },
-  subText: { fontSize: 15, color: COLORS.text, flex: 1 },
+  subMark: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  subMarkSample: { color: COLORS.primary },
+  subText: { fontSize: 15, color: COLORS.text, flex: 1, lineHeight: 20 },
+  msgs: { marginTop: 10, gap: 6 },
+  msg: {
+    backgroundColor: '#F3F4FF',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: COLORS.cardLine,
+  },
+  msgItem: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark, marginBottom: 2 },
+  msgText: { fontSize: 14, color: COLORS.text, lineHeight: 19 },
+  msgMeta: { fontSize: 11, color: COLORS.muted, marginTop: 4 },
+  msgBtn: {
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  msgBtnText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
+  itemMsgBtn: {
+    marginLeft: 8,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  itemMsgText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
   fab: {
     position: 'absolute',
     right: 20,
@@ -1562,7 +1723,7 @@ const s = StyleSheet.create({
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 10,
     backgroundColor: 'rgba(255,255,255,0.55)',
     borderWidth: 1,
     borderColor: COLORS.glassLine,
@@ -1572,5 +1733,18 @@ const s = StyleSheet.create({
     marginBottom: 8,
   },
   itemText: { flex: 1, fontSize: 15, color: COLORS.text },
-  remove: { color: COLORS.danger, fontSize: 13, fontWeight: '600', marginLeft: 12 },
+  remove: { color: COLORS.danger, fontSize: 13, fontWeight: '600' },
+  addRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginBottom: 4 },
+  addInput: { flex: 1, marginBottom: 0 },
+  addBtn: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 16,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  modalTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text },
+  modalItem: { fontSize: 13, color: COLORS.muted, marginTop: 4 },
+  modalBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
 });

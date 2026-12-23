@@ -1,4 +1,4 @@
-// Storage, Firestore operations and the live-sync hook for multi-person pairing.
+// Storage, Firestore operations, offline outbox and the live-sync hook for multi-person pairing.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -10,14 +10,16 @@ import {
   updateDoc,
   deleteDoc,
   onSnapshot,
+  enableNetwork,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { randomCode, withTimeout, isDoneNow, itemDone } from './helpers';
+import { randomCode, withTimeout, isDoneNow, uid } from './helpers';
 
 export * from './pairsLogic';
 
 const KEY = 'tp_settings_v2';
 const CACHE_KEY = 'tp_tasks_cache_v1';
+const OUTBOX_KEY = 'tp_outbox_v1';
 
 // Last known tasks per list, so the list shows at once when the app opens.
 async function loadTaskCache() {
@@ -36,6 +38,127 @@ function saveTaskCache(bySpace) {
 
 const metaRef = (space) => doc(db, 'spaces', space, 'meta', 'state');
 const taskRef = (t) => doc(db, 'spaces', t.space, 'tasks', t.id);
+
+// ------------------------------------------------------------ offline outbox
+// Every task change goes in this queue first. The list updates at once from the
+// queue, also without internet. The queue is saved on the phone and sent to
+// Firestore in order. When the internet comes back, both phones get the latest.
+
+let outbox = [];
+let outboxReady = null;
+const outboxListeners = new Set();
+const inflight = new Map();
+let flushing = false;
+let flushAgain = false;
+
+function notifyOutbox() {
+  outboxListeners.forEach((fn) => {
+    try {
+      fn(outbox);
+    } catch (e) {}
+  });
+}
+
+async function loadOutbox() {
+  try {
+    const raw = await AsyncStorage.getItem(OUTBOX_KEY);
+    const v = raw ? JSON.parse(raw) : [];
+    return Array.isArray(v) ? v.filter((o) => o && o.uid && o.space && o.taskId && o.op) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function persistOutbox() {
+  AsyncStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox)).catch(() => {});
+}
+
+function ensureOutbox() {
+  if (!outboxReady) {
+    outboxReady = loadOutbox().then((saved) => {
+      // Keep ops that were added while the saved queue was still loading.
+      const have = new Set(outbox.map((o) => o.uid));
+      outbox = saved.filter((o) => !have.has(o.uid)).concat(outbox);
+      notifyOutbox();
+    });
+  }
+  return outboxReady;
+}
+
+function enqueue(op) {
+  const full = { uid: uid(), at: Date.now(), ...op };
+  outbox = outbox.concat(full);
+  persistOutbox();
+  notifyOutbox();
+  flushOutbox();
+  return full.uid;
+}
+
+function writeOp(op) {
+  const ref = taskRef({ space: op.space, id: op.taskId });
+  if (op.op === 'set') return setDoc(ref, op.data);
+  if (op.op === 'edit') return updateDoc(ref, op.data);
+  return deleteDoc(ref);
+}
+
+// Reuses the same Firestore write until it finishes, so retries do not pile up.
+function sendOnce(op) {
+  let p = inflight.get(op.uid);
+  if (!p) {
+    p = writeOp(op).catch((e) => {
+      inflight.delete(op.uid);
+      const code = e && e.code ? String(e.code) : '';
+      // The task or list is gone. Drop the op instead of blocking the queue.
+      if (code === 'not-found') return 'drop';
+      throw e;
+    });
+    inflight.set(op.uid, p);
+  }
+  return p;
+}
+
+// Sends queued changes to Firestore in order. Stops at the first one that
+// fails and tries again later.
+export async function flushOutbox() {
+  if (flushing) {
+    flushAgain = true;
+    return;
+  }
+  flushing = true;
+  try {
+    await ensureOutbox();
+    for (;;) {
+      if (!outbox.length) break;
+      const op = outbox[0];
+      let res;
+      try {
+        res = await withTimeout(sendOnce(op), 5000);
+      } catch (e) {
+        // A real error (for example permission). Try a few times, then drop.
+        const tries = (op.tries || 0) + 1;
+        if (tries >= 3) {
+          res = 'drop';
+        } else {
+          op.tries = tries;
+          res = 'timeout';
+        }
+      }
+      if (res === 'timeout') break;
+      inflight.delete(op.uid);
+      outbox = outbox.filter((o) => o.uid !== op.uid);
+      persistOutbox();
+      notifyOutbox();
+    }
+  } finally {
+    flushing = false;
+    if (flushAgain) {
+      flushAgain = false;
+      setTimeout(() => {
+        flushOutbox();
+      }, 0);
+    }
+  }
+}
 
 // ------------------------------------------------------------ storage
 
@@ -85,19 +208,24 @@ export async function acceptInvite(settings, invite) {
   if (settings.pairs.some((p) => p.space === invite.space)) {
     throw new Error('You are already connected through this invitation.');
   }
-  const snap = await getDoc(metaRef(invite.space));
+  const snap = await withTimeout(getDoc(metaRef(invite.space)), 10000);
+  if (snap === 'timeout') throw new Error('No connection. Check the internet and try again.');
   if (!snap.exists()) throw new Error('This invitation was not found. Ask for a new one.');
   const m = snap.data();
   if (m.status !== 'pending') {
     throw new Error('This invitation was already used or cancelled. Ask for a new one.');
   }
   if (m.ownerId === settings.meId) throw new Error('You cannot accept your own invitation.');
-  await updateDoc(metaRef(invite.space), {
-    status: 'active',
-    joinerId: settings.meId,
-    joinerName: settings.me,
-    joinedAt: Date.now(),
-  });
+  const res = await withTimeout(
+    updateDoc(metaRef(invite.space), {
+      status: 'active',
+      joinerId: settings.meId,
+      joinerName: settings.me,
+      joinedAt: Date.now(),
+    }),
+    10000
+  );
+  if (res === 'timeout') throw new Error('No connection. Check the internet and try again.');
   return {
     ...settings,
     pairs: [
@@ -111,7 +239,8 @@ export async function acceptInvite(settings, invite) {
 export async function unpairSpace(settings, space) {
   try {
     await withTimeout(
-      updateDoc(metaRef(space), { status: 'unpaired', unpairedBy: settings.meId, updatedAt: Date.now() })
+      updateDoc(metaRef(space), { status: 'unpaired', unpairedBy: settings.meId, updatedAt: Date.now() }),
+      6000
     );
   } catch (e) {
     // Still remove it on this phone even if the other side cannot be told right now.
@@ -120,46 +249,60 @@ export async function unpairSpace(settings, space) {
 }
 
 // ------------------------------------------------------------ tasks
+// These functions never wait for the server. The change shows on this phone at
+// once and the outbox sends it when the internet is there.
 
 // data = { title, notes, items, remindAt, repeat }. target = one entry of assigneeOptions().
-export function addTask(settings, target, data) {
+export async function addTask(settings, target, data) {
+  await ensureOutbox();
+  const id = uid();
   const now = Date.now();
-  const col = collection(db, 'spaces', target.space, 'tasks');
-  return withTimeout(
-    setDoc(doc(col), {
-      ...data,
-      assignee: target.name,
-      assigneeId: target.id,
-      createdBy: settings.me,
-      createdById: settings.meId,
-      createdAt: now,
-      updatedAt: now,
-      done: false,
-      doneAt: null,
-    })
-  );
+  const task = {
+    ...data,
+    assignee: target.name,
+    assigneeId: target.id,
+    createdBy: settings.me,
+    createdById: settings.meId,
+    createdAt: now,
+    updatedAt: now,
+    done: false,
+    doneAt: null,
+  };
+  enqueue({ op: 'set', space: target.space, taskId: id, data: task });
+  return id;
 }
 
 // task comes from the list (it carries .space and .id).
-export function editTask(task, data) {
-  return withTimeout(updateDoc(taskRef(task), { ...data, updatedAt: Date.now() }));
+export async function editTask(task, data) {
+  await ensureOutbox();
+  enqueue({ op: 'edit', space: task.space, taskId: task.id, data: { ...data, updatedAt: Date.now() } });
 }
 
-export function removeTask(task) {
-  return withTimeout(deleteDoc(taskRef(task)));
+export async function removeTask(task) {
+  await ensureOutbox();
+  // Drop earlier unsent changes for this task; the delete replaces them.
+  outbox = outbox.filter((o) => !(o.space === task.space && o.taskId === task.id));
+  enqueue({ op: 'delete', space: task.space, taskId: task.id });
 }
 
-export function toggleTask(task) {
+export async function toggleTask(task) {
+  await ensureOutbox();
   const now = Date.now();
-  return updateDoc(taskRef(task), { done: !isDoneNow(task), doneAt: now, updatedAt: now });
+  enqueue({
+    op: 'edit',
+    space: task.space,
+    taskId: task.id,
+    data: { done: !isDoneNow(task), doneAt: now, updatedAt: now },
+  });
 }
 
-export function toggleItem(task, item) {
+export async function toggleItem(task, item) {
+  await ensureOutbox();
   const now = Date.now();
   const next = (task.items || []).map((x) =>
     x.id === item.id ? { ...x, done: !itemDone(task, x), doneAt: now } : x
   );
-  return updateDoc(taskRef(task), { items: next, updatedAt: now });
+  enqueue({ op: 'edit', space: task.space, taskId: task.id, data: { items: next, updatedAt: now } });
 }
 
 // ------------------------------------------------------------ live sync
@@ -171,6 +314,7 @@ export function useSpaces(settings, onMeta, onNewTask) {
   const [bySpace, setBySpace] = useState({});
   const [status, setStatus] = useState('connecting');
   const [error, setError] = useState('');
+  const [outboxOps, setOutboxOps] = useState([]);
   const cb = useRef({ onMeta, onNewTask });
   cb.current = { onMeta, onNewTask };
 
@@ -180,6 +324,33 @@ export function useSpaces(settings, onMeta, onNewTask) {
   const metaKey = settings ? settings.pairs.map((p) => p.space + ':' + p.status).join(',') : '';
 
   const cacheRef = useRef({});
+
+  // Unsent changes: show them on top of the server list.
+  useEffect(() => {
+    const onOps = (ops) => setOutboxOps(ops);
+    outboxListeners.add(onOps);
+    ensureOutbox().then(() => onOps(outbox));
+    return () => {
+      outboxListeners.delete(onOps);
+    };
+  }, []);
+
+  // Retry unsent changes and reconnect when the app comes back to the screen.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (outbox.length && AppState.currentState === 'active') flushOutbox();
+    }, 4000);
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') {
+        enableNetwork(db).catch(() => {});
+        flushOutbox();
+      }
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, []);
 
   // Show the last known tasks at once, before the network answers.
   useEffect(() => {
@@ -198,13 +369,21 @@ export function useSpaces(settings, onMeta, onNewTask) {
     return () => {
       active = false;
     };
-  }, [meId]);
+  }, [meId, spacesKey]);
 
   // Task lists
   useEffect(() => {
     if (!meId) return undefined;
     const loaded = {};
     const first = {};
+    // Forget lists that are no longer part of this account (for example after unpair).
+    setBySpace((prev) => {
+      const next = {};
+      spaces.forEach((sp) => {
+        if (prev[sp]) next[sp] = prev[sp];
+      });
+      return next;
+    });
     setStatus('connecting');
     setError('');
     const unsubs = spaces.map((sp) => {
@@ -214,8 +393,9 @@ export function useSpaces(settings, onMeta, onNewTask) {
         (snap) => {
           const list = snap.docs.map((d) => ({ ...d.data(), id: d.id, space: sp }));
           setBySpace((prev) => ({ ...prev, [sp]: list }));
-          cacheRef.current = { ...cacheRef.current, [sp]: list };
-          saveTaskCache(cacheRef.current);
+          const nextCache = { ...cacheRef.current, [sp]: list };
+          cacheRef.current = nextCache;
+          saveTaskCache(nextCache);
           loaded[sp] = true;
           if (spaces.every((s) => loaded[s])) setStatus('ok');
           if (!first[sp]) {
@@ -237,16 +417,18 @@ export function useSpaces(settings, onMeta, onNewTask) {
   }, [spacesKey, meId]);
 
   // Pair status (joined / unpaired). The live listener gives fast updates;
-  // a short poll backs it up so an accepted invitation shows up at once.
+  // a short poll backs it up while an invitation is waiting for an answer.
   useEffect(() => {
     if (!meId) return undefined;
     let active = true;
     const pending = settings.pairs.filter((p) => p.status === 'pending');
     const pull = () => {
       pending.forEach((p) => {
-        getDoc(metaRef(p.space))
+        withTimeout(getDoc(metaRef(p.space)), 5000)
           .then((snap) => {
-            if (active && snap.exists() && cb.current.onMeta) cb.current.onMeta(p.space, snap.data());
+            if (active && snap && snap !== 'timeout' && snap.exists() && cb.current.onMeta) {
+              cb.current.onMeta(p.space, snap.data());
+            }
           })
           .catch(() => {});
       });
@@ -260,7 +442,12 @@ export function useSpaces(settings, onMeta, onNewTask) {
         () => {}
       )
     );
-    const timer = setInterval(pull, 1500);
+    let timer = null;
+    if (pending.length) {
+      timer = setInterval(() => {
+        if (AppState.currentState === 'active') pull();
+      }, 3000);
+    }
     pull();
     // Check again as soon as the app comes back to the screen.
     const appSub = AppState.addEventListener('change', (st) => {
@@ -268,16 +455,16 @@ export function useSpaces(settings, onMeta, onNewTask) {
     });
     return () => {
       active = false;
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       appSub.remove();
       unsubs.forEach((u) => u());
     };
   }, [metaKey, meId]);
 
-  const tasks = useMemo(
-    () => Object.keys(bySpace).reduce((all, k) => all.concat(bySpace[k]), []),
-    [bySpace]
-  );
+  const tasks = useMemo(() => {
+    const base = Object.keys(bySpace).reduce((all, k) => all.concat(bySpace[k]), []);
+    return applyOutbox(base, outboxOps);
+  }, [bySpace, outboxOps]);
 
   return { tasks, status, error };
 }

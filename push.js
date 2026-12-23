@@ -10,6 +10,7 @@ import { withTimeout } from './helpers';
 import { EAS_PROJECT_ID } from './pushConfig';
 
 const TOKEN_KEY = 'tp_push_token';
+const REG_KEY = 'tp_push_reg_v1';
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 
 export function pushConfigured() {
@@ -37,11 +38,21 @@ export async function registerPush(settings) {
     if (!token) return '';
     await AsyncStorage.setItem(TOKEN_KEY, token);
     const spaces = [settings.selfSpace].concat((settings.pairs || []).map((p) => p.space));
-    for (const sp of spaces) {
-      await withTimeout(
-        setDoc(doc(db, 'spaces', sp, 'meta', 'push'), { [settings.meId]: token }, { merge: true })
-      );
-    }
+    // Skip the network work when this token is already saved for these lists.
+    const sig = token + '|' + spaces.join(',');
+    const prev = await AsyncStorage.getItem(REG_KEY).catch(() => null);
+    if (prev === sig) return token;
+    const done = await Promise.all(
+      spaces.map((sp) =>
+        withTimeout(
+          setDoc(doc(db, 'spaces', sp, 'meta', 'push'), { [settings.meId]: token }, { merge: true }),
+          6000
+        )
+          .then((r) => r !== 'timeout')
+          .catch(() => false)
+      )
+    );
+    if (done.every(Boolean)) await AsyncStorage.setItem(REG_KEY, sig).catch(() => {});
     return token;
   } catch (e) {
     return '';
@@ -52,8 +63,8 @@ export async function registerPush(settings) {
 export async function sendPush(space, userId, title, body, data) {
   if (!pushConfigured() || !space || !userId) return false;
   try {
-    const snap = await getDoc(doc(db, 'spaces', space, 'meta', 'push'));
-    if (!snap.exists()) return false;
+    const snap = await withTimeout(getDoc(doc(db, 'spaces', space, 'meta', 'push')), 5000);
+    if (snap === 'timeout' || !snap.exists()) return false;
     const token = snap.data()[userId];
     if (!token) return false;
     const res = await withTimeout(

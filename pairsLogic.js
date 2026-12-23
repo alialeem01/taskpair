@@ -45,6 +45,28 @@ export function assigneeOptions(settings) {
   return opts;
 }
 
+// Puts unsent local changes on top of the task list, so the list is right
+// without internet. ops are sent in order; values are final (not "toggle").
+export function applyOutbox(tasks, ops) {
+  if (!ops || !ops.length) return tasks;
+  const map = new Map();
+  (tasks || []).forEach((t) => map.set((t.space || '') + ':' + t.id, t));
+  ops.forEach((op) => {
+    const key = op.space + ':' + op.taskId;
+    if (op.op === 'delete') {
+      map.delete(key);
+      return;
+    }
+    if (op.op === 'set') {
+      map.set(key, { ...op.data, id: op.taskId, space: op.space });
+      return;
+    }
+    const cur = map.get(key);
+    if (cur) map.set(key, { ...cur, ...op.data });
+  });
+  return Array.from(map.values());
+}
+
 // Splits all tasks (from all lists) into the three tabs.
 export function selectViews(tasks, meId) {
   const byTime = (a, b) => {
