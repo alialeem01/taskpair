@@ -451,7 +451,7 @@ function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack,
 
 // ---------------------------------------------------------------- Editor
 
-function Editor({ task, settings, onClose }) {
+function Editor({ task, live, settings, onClose }) {
   const TOP = useTop();
   const isNew = !task.id;
   const options = assigneeOptions(settings);
@@ -504,6 +504,21 @@ function Editor({ task, settings, onClose }) {
       remindAt: remindAt || null,
       repeat,
     };
+    if (!isNew && kind === 'checklist') {
+      // Keep the ticks the assignee made while this screen was open.
+      const newest = live || task;
+      const liveItems = newest.items || [];
+      const merged = data.items.map((i) => {
+        const l = liveItems.find((x) => x.id === i.id);
+        return l
+          ? { id: i.id, text: i.text, done: !!l.done, doneAt: l.doneAt || null }
+          : { id: i.id, text: i.text, done: false, doneAt: null };
+      });
+      data.items = merged;
+      const allDone = merged.length > 0 && merged.every((x) => x.done);
+      data.done = allDone;
+      data.doneAt = allDone ? newest.doneAt || Date.now() : null;
+    }
     setSaving(true);
     try {
       let res;
@@ -1195,7 +1210,7 @@ export default function App() {
                   selfTapRef.current['i:' + (t.space || '') + ':' + t.id + ':' + it.id] = Date.now();
                   try {
                     const r = await toggleItem(t, it);
-                    const all = t.items || [];
+                    const all = (r && r.items) || t.items || [];
                     if (!d && t.createdById !== meId) {
                       if (r && r.allDone) {
                         sendPush(
@@ -1206,7 +1221,7 @@ export default function App() {
                           { taskId: t.id }
                         ).catch(() => {});
                       } else {
-                        const itemCount = all.filter((x) => x.id === it.id || itemDone(t, x)).length;
+                        const itemCount = all.filter((x) => itemDone(t, x)).length;
                         sendPush(
                           t.space,
                           t.createdById,
@@ -1252,20 +1267,11 @@ export default function App() {
             ))}
           </View>
         ) : null}
-        {hasItems || t.assigneeId === meId ? (
+        {t.assigneeId === meId ? (
           <View style={s.cardActions}>
-            {hasItems ? (
-              <TouchableOpacity style={[s.msgBtn, done && s.reopenBtn]} onPress={markDone}>
-                <Text style={[s.msgBtnText, done && s.reopenBtnText]}>
-                  {done ? 'Reopen checklist' : 'Mark complete'}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-            {t.assigneeId === meId ? (
-              <TouchableOpacity style={s.msgBtn} onPress={() => openMessage(t, null)}>
-                <Text style={s.msgBtnText}>Send a message</Text>
-              </TouchableOpacity>
-            ) : null}
+            <TouchableOpacity style={s.msgBtn} onPress={() => openMessage(t, null)}>
+              <Text style={s.msgBtnText}>Send a message</Text>
+            </TouchableOpacity>
           </View>
         ) : null}
       </View>
@@ -1337,6 +1343,7 @@ export default function App() {
         <Editor
           key={editing.id || 'new'}
           task={editing}
+          live={editing.id ? tasks.find((x) => x.id === editing.id && x.space === editing.space) || editing : editing}
           settings={settings}
           onClose={() => setEditing(null)}
         />
@@ -1614,8 +1621,6 @@ const s = StyleSheet.create({
   subTap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
   subText: { fontSize: 15, color: COLORS.text, flex: 1, lineHeight: 20 },
   cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  reopenBtn: { borderColor: COLORS.muted },
-  reopenBtnText: { color: COLORS.muted },
   msgs: { marginTop: 10, gap: 6 },
   msg: {
     backgroundColor: '#F3F4FF',

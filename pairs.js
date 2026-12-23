@@ -307,15 +307,19 @@ export async function toggleTask(task) {
 
 // Ticks one item. When all items are ticked, the checklist completes in the same
 // change. When one item is unticked, a completed checklist opens again.
-// Returns { allDone } so the screen can send the right push message.
+// Returns { allDone, items, done } so the screen can send the right push message.
 export async function toggleItem(task, item) {
   await ensureOutbox();
   const now = Date.now();
-  const next = (task.items || []).map((x) =>
-    x.id === item.id ? { ...x, done: !itemDone(task, x), doneAt: now } : x
+  // Start from the newest state of this task, including changes that are
+  // still waiting in the outbox. Fast taps on several items then all count.
+  const pending = outbox.filter((o) => o.space === task.space && o.taskId === task.id);
+  const cur = pending.length ? applyOutbox([task], pending)[0] || task : task;
+  const next = (cur.items || []).map((x) =>
+    x.id === item.id ? { ...x, done: !itemDone(cur, x), doneAt: now } : x
   );
-  const allDone = next.length > 0 && next.every((x) => itemDone(task, x));
-  const wasDone = isDoneNow(task);
+  const allDone = next.length > 0 && next.every((x) => itemDone(cur, x));
+  const wasDone = isDoneNow(cur);
   const data = { items: next, updatedAt: now };
   if (allDone && !wasDone) {
     data.done = true;
@@ -324,8 +328,9 @@ export async function toggleItem(task, item) {
     data.done = false;
     data.doneAt = null;
   }
+  const done = allDone || wasDone;
   enqueue({ op: 'edit', space: task.space, taskId: task.id, data });
-  return { allDone };
+  return { allDone, items: next, done };
 }
 
 // ------------------------------------------------------------ live sync
