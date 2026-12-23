@@ -297,13 +297,27 @@ export async function toggleTask(task) {
   });
 }
 
+// Ticks one item. When all items are ticked, the checklist completes in the same
+// change. When one item is unticked, a completed checklist opens again.
+// Returns { allDone } so the screen can send the right push message.
 export async function toggleItem(task, item) {
   await ensureOutbox();
   const now = Date.now();
   const next = (task.items || []).map((x) =>
     x.id === item.id ? { ...x, done: !itemDone(task, x), doneAt: now } : x
   );
-  enqueue({ op: 'edit', space: task.space, taskId: task.id, data: { items: next, updatedAt: now } });
+  const allDone = next.length > 0 && next.every((x) => itemDone(task, x));
+  const wasDone = isDoneNow(task);
+  const data = { items: next, updatedAt: now };
+  if (allDone && !wasDone) {
+    data.done = true;
+    data.doneAt = now;
+  } else if (!allDone && wasDone) {
+    data.done = false;
+    data.doneAt = null;
+  }
+  enqueue({ op: 'edit', space: task.space, taskId: task.id, data });
+  return { allDone };
 }
 
 // ------------------------------------------------------------ live sync

@@ -1131,35 +1131,36 @@ export default function App() {
     const doneCount = items.filter((i) => itemDone(t, i)).length;
     // Checklist cards have no big round mark. They complete when all items are ticked.
     const hasItems = items.length > 0;
+    const markDone = async () => {
+      selfTapRef.current['t:' + (t.space || '') + ':' + t.id] = Date.now();
+      try {
+        await toggleTask(t);
+        if (!done && t.createdById !== meId) {
+          sendPush(
+            t.space,
+            t.createdById,
+            `${t.assignee || settings.me} completed the ${taskKind(t)}`,
+            taskLabel(t),
+            { taskId: t.id }
+          ).catch(() => {});
+        }
+      } catch (e) {
+        showAlert(e);
+      }
+    };
     return (
-      <TouchableOpacity style={s.card} activeOpacity={0.85} onPress={() => setEditing(t)}>
+      <View style={s.card}>
         <View style={s.cardTop}>
           {hasItems ? null : (
           <TouchableOpacity
-            onPress={async () => {
-              selfTapRef.current['t:' + (t.space || '') + ':' + t.id] = Date.now();
-              try {
-                await toggleTask(t);
-                if (!done && t.createdById !== meId) {
-                  sendPush(
-                    t.space,
-                    t.createdById,
-                    `${t.assignee || settings.me} completed the ${taskKind(t)}`,
-                    taskLabel(t),
-                    { taskId: t.id }
-                  ).catch(() => {});
-                }
-              } catch (e) {
-                showAlert(e);
-              }
-            }}
+            onPress={markDone}
             style={[s.check, done && s.checkOn]}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
             {done ? <Text style={s.checkMark}>✓</Text> : null}
           </TouchableOpacity>
           )}
-          <View style={{ flex: 1 }}>
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.85} onPress={() => setEditing(t)}>
             {t.type === 'checklist' ? null : (
               <Text style={[s.cardTitle, done && s.strike]}>{t.title}</Text>
             )}
@@ -1178,51 +1179,50 @@ export default function App() {
                 Checklist {doneCount}/{items.length}
               </Text>
             ) : null}
-          </View>
+          </TouchableOpacity>
         </View>
         {items.map((it) => {
           const d = itemDone(t, it);
           return (
-            <TouchableOpacity
-              key={it.id}
-              style={[s.subRow, hasItems && s.subRowFlush]}
-              onPress={async () => {
-                selfTapRef.current['i:' + (t.space || '') + ':' + t.id + ':' + it.id] = Date.now();
-                try {
-                  await toggleItem(t, it);
-                  const all = t.items || [];
-                  const allDone = all.every((x) => (x.id === it.id ? !d : itemDone(t, x)));
-                  if (allDone !== done) {
-                    // All items ticked: complete the checklist. One item unticked: open it again.
-                    await toggleTask(t);
-                    if (allDone && t.createdById !== meId) {
-                      sendPush(
-                        t.space,
-                        t.createdById,
-                        `${t.assignee || settings.me} completed the ${taskKind(t)}`,
-                        taskLabel(t),
-                        { taskId: t.id }
-                      ).catch(() => {});
+            <View key={it.id} style={[s.subRow, hasItems && s.subRowFlush]}>
+              <TouchableOpacity
+                style={s.subTap}
+                activeOpacity={0.7}
+                onPress={async () => {
+                  selfTapRef.current['i:' + (t.space || '') + ':' + t.id + ':' + it.id] = Date.now();
+                  try {
+                    const r = await toggleItem(t, it);
+                    const all = t.items || [];
+                    if (!d && t.createdById !== meId) {
+                      if (r && r.allDone) {
+                        sendPush(
+                          t.space,
+                          t.createdById,
+                          `${t.assignee || settings.me} completed the ${taskKind(t)}`,
+                          taskLabel(t),
+                          { taskId: t.id }
+                        ).catch(() => {});
+                      } else {
+                        const itemCount = all.filter((x) => x.id === it.id || itemDone(t, x)).length;
+                        sendPush(
+                          t.space,
+                          t.createdById,
+                          `${t.assignee || settings.me} checked an item`,
+                          `${taskLabel(t)}: ${it.text} (${itemCount}/${all.length})`,
+                          { taskId: t.id }
+                        ).catch(() => {});
+                      }
                     }
-                  } else if (!d && t.createdById !== meId) {
-                    const itemCount = all.filter((x) => x.id === it.id || itemDone(t, x)).length;
-                    sendPush(
-                      t.space,
-                      t.createdById,
-                      `${t.assignee || settings.me} checked an item`,
-                      `${taskLabel(t)}: ${it.text} (${itemCount}/${all.length})`,
-                      { taskId: t.id }
-                    ).catch(() => {});
+                  } catch (e) {
+                    showAlert(e);
                   }
-                } catch (e) {
-                  showAlert(e);
-                }
-              }}
-            >
-              <View style={[s.subCheck, d && s.checkOn]}>
-                <Text style={[s.subMark, !d && s.subMarkSample]}>✓</Text>
-              </View>
-              <Text style={[s.subText, d && s.strike]}>{it.text}</Text>
+                }}
+              >
+                <View style={[s.subCheck, d && s.checkOn]}>
+                  <Text style={[s.subMark, !d && s.subMarkSample]}>✓</Text>
+                </View>
+                <Text style={[s.subText, d && s.strike]}>{it.text}</Text>
+              </TouchableOpacity>
               {t.assigneeId === meId ? (
                 <TouchableOpacity
                   style={s.itemMsgBtn}
@@ -1232,7 +1232,7 @@ export default function App() {
                   <Text style={s.itemMsgText}>Message</Text>
                 </TouchableOpacity>
               ) : null}
-            </TouchableOpacity>
+            </View>
           );
         })}
         {(t.comments || []).length ? (
@@ -1249,12 +1249,23 @@ export default function App() {
             ))}
           </View>
         ) : null}
-        {t.assigneeId === meId ? (
-          <TouchableOpacity style={s.msgBtn} onPress={() => openMessage(t, null)}>
-            <Text style={s.msgBtnText}>Send a message</Text>
-          </TouchableOpacity>
+        {hasItems || t.assigneeId === meId ? (
+          <View style={s.cardActions}>
+            {hasItems ? (
+              <TouchableOpacity style={[s.msgBtn, done && s.reopenBtn]} onPress={markDone}>
+                <Text style={[s.msgBtnText, done && s.reopenBtnText]}>
+                  {done ? 'Reopen checklist' : 'Mark complete'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            {t.assigneeId === meId ? (
+              <TouchableOpacity style={s.msgBtn} onPress={() => openMessage(t, null)}>
+                <Text style={s.msgBtnText}>Send a message</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         ) : null}
-      </TouchableOpacity>
+      </View>
     );
   };
 
@@ -1597,7 +1608,11 @@ const s = StyleSheet.create({
   },
   subMark: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   subMarkSample: { color: COLORS.primary },
+  subTap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
   subText: { fontSize: 15, color: COLORS.text, flex: 1, lineHeight: 20 },
+  cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  reopenBtn: { borderColor: COLORS.muted },
+  reopenBtnText: { color: COLORS.muted },
   msgs: { marginTop: 10, gap: 6 },
   msg: {
     backgroundColor: '#F3F4FF',
@@ -1612,7 +1627,6 @@ const s = StyleSheet.create({
   msgMeta: { fontSize: 11, color: COLORS.muted, marginTop: 4 },
   msgBtn: {
     alignSelf: 'flex-start',
-    marginTop: 10,
     borderWidth: 1,
     borderColor: COLORS.primary,
     backgroundColor: '#FFFFFF',
