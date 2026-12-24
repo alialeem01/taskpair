@@ -19,9 +19,18 @@ import {
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as FileSystem from 'expo-file-system/legacy';
-import * as IntentLauncher from 'expo-intent-launcher';
 import * as Notifications from 'expo-notifications';
+import {
+  APP_VERSION,
+  UPDATE_PAGE,
+  isNewer,
+  fetchLatestRelease,
+  downloadApk,
+  savePendingUpdate,
+  getPendingUpdate,
+  checkAndDownloadUpdate,
+  installApk,
+} from './autoUpdate';
 import { setupNotifications, syncReminders, notifyNow, scheduleTest, notePushMessage, pushMessageSeen } from './notifications';
 import {
   loadSettings,
@@ -51,10 +60,6 @@ import {
   taskKind,
 } from './backgroundSync';
 import { REPEATS, uid, fmt, isDoneNow, itemDone } from './helpers';
-import appConfig from './app.json';
-
-const APP_VERSION = appConfig.expo.version;
-const UPDATE_REPO = 'alialeem01/taskpair';
 // Top space below the phone status bar. Uses the real safe-area inset,
 // so it is correct on phones that draw the app behind the status bar.
 function useTop() {
@@ -85,19 +90,6 @@ function pickDateTime(initial, onPicked) {
       }, 50);
     },
   });
-}
-
-// Returns true when version string a is newer than version string b.
-function isNewer(a, b) {
-  const pa = String(a).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length);
-  for (let i = 0; i < len; i += 1) {
-    const x = pa[i] || 0;
-    const y = pb[i] || 0;
-    if (x !== y) return x > y;
-  }
-  return false;
 }
 
 const errText = (e) => String(e && e.message ? e.message : e);
@@ -306,7 +298,7 @@ function PeopleScreen({ settings, onBack, onInvite, onShareAgain, onUnpair, onJo
 
 // In-app update progress. The app downloads the new APK itself and opens the Android installer.
 // It shows as a small banner, so the update runs in the background while the app stays usable.
-function UpdateBanner({ update, onClose, onRetry, onBrowser, bottomOffset }) {
+function UpdateBanner({ update, onClose, onRetry, onBrowser, onInstall, bottomOffset }) {
   if (!update) return null;
   return (
     <View style={[s.updateBanner, { bottom: bottomOffset || 24 }]}>
@@ -335,7 +327,14 @@ function UpdateBanner({ update, onClose, onRetry, onBrowser, bottomOffset }) {
         </>
       ) : null}
       {update.stage === 'install' ? (
-        <Text style={s.meta}>Download complete. Tap Install in the Android installer to finish.</Text>
+        <>
+          <Text style={s.meta}>Download complete. Tap Install to finish.</Text>
+          <View style={s.updateBtns}>
+            <TouchableOpacity style={s.updateBtn} onPress={onInstall}>
+              <Text style={s.btnGhostText}>Install</Text>
+            </TouchableOpacity>
+          </View>
+        </>
       ) : null}
       {update.stage === 'error' ? (
         <>
@@ -407,7 +406,7 @@ function MessageModal({ target, onClose, onSend }) {
 
 // ---------------------------------------------------------------- Settings
 
-function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry, onUpdateBrowser }) {
+function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry, onUpdateBrowser, onUpdateInstall }) {
   return (
     <View style={s.root}>
       <Backdrop />
@@ -444,6 +443,7 @@ function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack,
         onClose={onUpdateClose}
         onRetry={onUpdateRetry}
         onBrowser={onUpdateBrowser}
+        onInstall={onUpdateInstall}
         bottomOffset={24}
       />
     </View>
@@ -744,6 +744,7 @@ export default function App() {
   const [msgTarget, setMsgTarget] = useState(null); // { task, item, kind } for the message dialog
   const seenRef = useRef(null); // last seen done state per task, to spot items the assignee ticks
   const selfTapRef = useRef({}); // ticks I made here, so I do not notify myself
+  const autoInstallRef = useRef(''); // update version already sent to the installer this session
 
   async function persist(next) {
     settingsRef.current = next;
@@ -792,6 +793,80 @@ export default function App() {
     const sub = Notifications.addNotificationReceivedListener((n) => {
       const d = n && n.request && n.request.content && n.request.content.data;
       if (d && d.msgId) notePushMessage(d.msgId);
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Automatic update: check, download and open the Android installer with no
+  // dialog. Runs when the app opens and when it comes back on screen.
+  // The background task runs the same check while the app is closed.
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      try {
+        const pending = await getPendingUpdate();
+        if (!active) return;
+        if (pending) {
+          if (autoInstallRef.current !== pending.version) {
+            autoInstallRef.current = pending.version;
+            setUpdate({
+              stage: 'install',
+              percent: 100,
+              version: pending.version,
+              url: pending.url,
+              pageUrl: pending.pageUrl,
+              uri: pending.uri,
+              error: '',
+            });
+            try {
+              await installApk(pending.uri);
+            } catch (e) {
+              setUpdate((u) => (u ? { ...u, stage: 'error', error: errText(e) } : u));
+            }
+          }
+          return;
+        }
+        const r = await checkAndDownloadUpdate();
+        if (!active || !r || !r.pending || !r.downloaded) return;
+        autoInstallRef.current = r.pending.version;
+        setUpdate({
+          stage: 'install',
+          percent: 100,
+          version: r.pending.version,
+          url: r.pending.url,
+          pageUrl: r.pending.pageUrl,
+          uri: r.pending.uri,
+          error: '',
+        });
+        try {
+          await installApk(r.pending.uri);
+        } catch (e) {
+          setUpdate((u) => (u ? { ...u, stage: 'error', error: errText(e) } : u));
+        }
+      } catch (e) {
+        // Silent. The next run tries again.
+      }
+    };
+    run();
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') run();
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, []);
+
+  // Tapping the "Update ready" notification opens the Android installer.
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((r) => {
+      const d =
+        r &&
+        r.notification &&
+        r.notification.request &&
+        r.notification.request.content &&
+        r.notification.request.content.data;
+      if (d && d.updateApk) installApk(d.updateApk).catch(() => {});
     });
     return () => sub.remove();
   }, []);
@@ -965,89 +1040,70 @@ export default function App() {
     }
   }
 
-  // Ask the update channel (GitHub releases) for the latest version.
+  // Manual check from Settings. The automatic check runs in the background.
   async function checkUpdate() {
     if (checking) return;
     setChecking(true);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
     try {
-      const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Dovo-Android' },
-        signal: ctrl.signal,
-      });
-      if (res.status === 404) {
+      const rel = await fetchLatestRelease();
+      if (!rel) {
         Alert.alert('Up to date', `You have version ${APP_VERSION}. No update is published yet.`);
         return;
       }
-      if (!res.ok) throw new Error(`Server replied ${res.status}`);
-      const rel = await res.json();
-      const latest = String(rel.tag_name || '').replace(/^v/i, '');
-      if (!latest || !isNewer(latest, APP_VERSION)) {
+      if (!isNewer(rel.version, APP_VERSION)) {
         Alert.alert('Up to date', `You have the latest version (${APP_VERSION}).`);
         return;
       }
-      const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name || ''));
-      const url = apk ? apk.browser_download_url : rel.html_url;
-      const notes = (rel.body || '').trim();
+      const notes = rel.notes;
       Alert.alert(
         'Update available',
-        `Version ${latest} is ready. You have ${APP_VERSION}.` + (notes ? `\n\n${notes}` : ''),
+        `Version ${rel.version} is ready. You have ${APP_VERSION}.` + (notes ? `\n\n${notes}` : ''),
         [
           { text: 'Later', style: 'cancel' },
-          { text: 'Update now', onPress: () => installUpdate(url, latest) },
+          { text: 'Update now', onPress: () => installUpdate(rel.url, rel.version) },
         ]
       );
     } catch (e) {
       Alert.alert('Could not check for updates', 'Check your internet connection and try again.');
     } finally {
-      clearTimeout(timer);
       setChecking(false);
     }
   }
 
   // Downloads the new APK inside the app and opens the Android installer.
   async function installUpdate(url, version) {
-    const pageUrl = `https://github.com/${UPDATE_REPO}/releases/latest`;
-    setUpdate({ stage: 'download', percent: 0, version, url, pageUrl, error: '' });
+    setUpdate({ stage: 'download', percent: 0, version, url, pageUrl: UPDATE_PAGE, uri: '', error: '' });
     try {
-      if (!FileSystem.cacheDirectory) throw new Error('Storage is not available on this phone.');
-      const fileUri = FileSystem.cacheDirectory + 'pairlist-update.apk';
-      try {
-        await FileSystem.deleteAsync(fileUri, { idempotent: true });
-      } catch (e) {}
-      const resumable = FileSystem.createDownloadResumable(url, fileUri, {}, (p) => {
-        const total = p.totalBytesExpectedToWrite;
-        if (total > 0) {
-          const percent = Math.min(100, Math.round((p.totalBytesWritten / total) * 100));
-          setUpdate((u) => (u ? { ...u, percent } : u));
-        }
+      const uri = await downloadApk(url, version, (percent) => {
+        setUpdate((u) => (u ? { ...u, percent } : u));
       });
-      const res = await resumable.downloadAsync();
-      if (!res || !res.uri) throw new Error('The download did not finish.');
-      const info = await FileSystem.getInfoAsync(res.uri);
-      if (!info.exists || (info.size || 0) < 1024 * 1024) {
-        throw new Error('The downloaded file is empty. Try again.');
-      }
-      setUpdate((u) => (u ? { ...u, stage: 'install', percent: 100 } : u));
-      const contentUri = await FileSystem.getContentUriAsync(res.uri);
-      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-        data: contentUri,
-        type: 'application/vnd.android.package-archive',
-        flags: 1,
-      });
-      setUpdate(null);
+      await savePendingUpdate({ version, url, pageUrl: UPDATE_PAGE, uri, checkedAt: Date.now() });
+      autoInstallRef.current = version;
+      setUpdate((u) => (u ? { ...u, stage: 'install', percent: 100, uri } : u));
+      await installApk(uri);
+    } catch (e) {
+      setUpdate((u) => (u ? { ...u, stage: 'error', error: errText(e) } : u));
+    }
+  }
+
+  async function installPending() {
+    const uri = (update && update.uri) || '';
+    if (!uri) return;
+    try {
+      await installApk(uri);
     } catch (e) {
       setUpdate((u) => (u ? { ...u, stage: 'error', error: errText(e) } : u));
     }
   }
 
   function retryUpdate() {
-    if (update && update.url) installUpdate(update.url, update.version);
+    if (!update) return;
+    if (update.uri) installPending();
+    else if (update.url) installUpdate(update.url, update.version);
   }
 
   function openUpdateInBrowser() {
-    const url = (update && update.pageUrl) || `https://github.com/${UPDATE_REPO}/releases/latest`;
+    const url = (update && update.pageUrl) || UPDATE_PAGE;
     Linking.openURL(url).catch(() => {});
   }
 
@@ -1105,6 +1161,7 @@ export default function App() {
         onUpdateClose={() => setUpdate(null)}
         onUpdateRetry={retryUpdate}
         onUpdateBrowser={openUpdateInBrowser}
+        onUpdateInstall={installPending}
       />
     );
   }
@@ -1377,6 +1434,7 @@ export default function App() {
         onClose={() => setUpdate(null)}
         onRetry={retryUpdate}
         onBrowser={openUpdateInBrowser}
+        onInstall={installPending}
         bottomOffset={110}
       />
 

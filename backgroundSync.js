@@ -10,6 +10,7 @@ import { notifyNow } from './notifications';
 import { getSavedPushToken, pushConfigured } from './push';
 import { isDoneNow, itemDone } from './helpers';
 import { flushOutbox } from './pairs';
+import { runAutoUpdate } from './autoUpdate';
 
 const SETTINGS_KEY = 'tp_settings_v2';
 const SEEN_KEY = 'tp_seen_v1';
@@ -160,6 +161,7 @@ if (!TaskManager.isTaskDefined(BACKGROUND_TASK)) {
   TaskManager.defineTask(BACKGROUND_TASK, async () => {
     try {
       await runBackgroundCheck();
+      await runAutoUpdate();
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch (e) {
       return BackgroundTask.BackgroundTaskResult.Failed;
