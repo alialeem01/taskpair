@@ -10,7 +10,6 @@ import {
   updateDoc,
   deleteDoc,
   onSnapshot,
-  enableNetwork,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { randomCode, withTimeout, isDoneNow, itemDone, uid } from './helpers';
@@ -369,10 +368,7 @@ export function useSpaces(settings, onMeta, onNewTask) {
       if (outbox.length && AppState.currentState === 'active') flushOutbox();
     }, 4000);
     const sub = AppState.addEventListener('change', (st) => {
-      if (st === 'active') {
-        enableNetwork(db).catch(() => {});
-        flushOutbox();
-      }
+      if (st === 'active') flushOutbox();
     });
     return () => {
       clearInterval(timer);
@@ -399,11 +395,16 @@ export function useSpaces(settings, onMeta, onNewTask) {
     };
   }, [meId, spacesKey]);
 
-  // Task lists
+  // Task lists. Firestore stops a listener for good when it sends an error
+  // (for example "Target id already exists" or a network drop). Make a new
+  // listener after a short pause so the list recovers by itself.
   useEffect(() => {
     if (!meId) return undefined;
+    let active = true;
     const loaded = {};
     const first = {};
+    const unsubs = {};
+    const timers = {};
     // Forget lists that are no longer part of this account (for example after unpair).
     setBySpace((prev) => {
       const next = {};
@@ -414,18 +415,31 @@ export function useSpaces(settings, onMeta, onNewTask) {
     });
     setStatus('connecting');
     setError('');
-    const unsubs = spaces.map((sp) => {
+
+    const listen = (sp) => {
+      if (!active) return;
+      if (unsubs[sp]) {
+        try {
+          unsubs[sp]();
+        } catch (e) {}
+        unsubs[sp] = null;
+      }
       first[sp] = true;
-      return onSnapshot(
+      loaded[sp] = false;
+      unsubs[sp] = onSnapshot(
         collection(db, 'spaces', sp, 'tasks'),
         (snap) => {
+          if (!active) return;
           const list = snap.docs.map((d) => ({ ...d.data(), id: d.id, space: sp }));
           setBySpace((prev) => ({ ...prev, [sp]: list }));
           const nextCache = { ...cacheRef.current, [sp]: list };
           cacheRef.current = nextCache;
           saveTaskCache(nextCache);
           loaded[sp] = true;
-          if (spaces.every((s) => loaded[s])) setStatus('ok');
+          if (spaces.every((s) => loaded[s])) {
+            setStatus('ok');
+            setError('');
+          }
           if (!first[sp]) {
             snap.docChanges().forEach((ch) => {
               if (ch.type === 'added' && !ch.doc.metadata.hasPendingWrites && cb.current.onNewTask) {
@@ -436,12 +450,35 @@ export function useSpaces(settings, onMeta, onNewTask) {
           first[sp] = false;
         },
         (err) => {
+          if (!active) return;
+          try {
+            unsubs[sp]();
+          } catch (e) {}
+          unsubs[sp] = null;
+          loaded[sp] = false;
           setStatus('error');
           setError(String(err && err.message ? err.message : err));
+          if (timers[sp]) clearTimeout(timers[sp]);
+          timers[sp] = setTimeout(() => {
+            timers[sp] = null;
+            listen(sp);
+          }, 2500);
         }
       );
-    });
-    return () => unsubs.forEach((u) => u());
+    };
+
+    spaces.forEach(listen);
+    return () => {
+      active = false;
+      spaces.forEach((sp) => {
+        if (timers[sp]) clearTimeout(timers[sp]);
+        if (unsubs[sp]) {
+          try {
+            unsubs[sp]();
+          } catch (e) {}
+        }
+      });
+    };
   }, [spacesKey, meId]);
 
   // Pair status (joined / unpaired). The live listener gives fast updates;
@@ -461,15 +498,36 @@ export function useSpaces(settings, onMeta, onNewTask) {
           .catch(() => {});
       });
     };
-    const unsubs = settings.pairs.map((p) =>
-      onSnapshot(
+    const unsubs = {};
+    const retryTimers = {};
+    const listenMeta = (p) => {
+      if (!active) return;
+      if (unsubs[p.space]) {
+        try {
+          unsubs[p.space]();
+        } catch (e) {}
+        unsubs[p.space] = null;
+      }
+      unsubs[p.space] = onSnapshot(
         metaRef(p.space),
         (snap) => {
           if (snap.exists() && cb.current.onMeta) cb.current.onMeta(p.space, snap.data());
         },
-        () => {}
-      )
-    );
+        () => {
+          if (!active) return;
+          try {
+            unsubs[p.space]();
+          } catch (e) {}
+          unsubs[p.space] = null;
+          if (retryTimers[p.space]) clearTimeout(retryTimers[p.space]);
+          retryTimers[p.space] = setTimeout(() => {
+            retryTimers[p.space] = null;
+            listenMeta(p);
+          }, 2500);
+        }
+      );
+    };
+    settings.pairs.forEach(listenMeta);
     let timer = null;
     if (pending.length) {
       timer = setInterval(() => {
@@ -485,7 +543,14 @@ export function useSpaces(settings, onMeta, onNewTask) {
       active = false;
       if (timer) clearInterval(timer);
       appSub.remove();
-      unsubs.forEach((u) => u());
+      settings.pairs.forEach((p) => {
+        if (retryTimers[p.space]) clearTimeout(retryTimers[p.space]);
+        if (unsubs[p.space]) {
+          try {
+            unsubs[p.space]();
+          } catch (e) {}
+        }
+      });
     };
   }, [metaKey, meId]);
 
