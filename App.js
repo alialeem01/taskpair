@@ -458,7 +458,7 @@ function Editor({ task, live, settings, onClose }) {
   const options = assigneeOptions(settings);
   const defaultTarget = options.find((o) => o.key !== 'me') || options[0];
   const [kind, setKind] = useState(
-    task.type || ((task.items || []).length ? 'checklist' : 'task')
+    task.type || (isNew || (task.items || []).length ? 'checklist' : 'task')
   );
   const [text, setText] = useState(
     [task.title, task.notes].filter((x) => x && String(x).trim()).join('\n')
@@ -581,16 +581,16 @@ function Editor({ task, live, settings, onClose }) {
           <Text style={s.label}>Type</Text>
           <View style={s.seg}>
             <TouchableOpacity
-              style={[s.segBtn, kind === 'task' && s.segOn]}
-              onPress={() => setKind('task')}
-            >
-              <Text style={[s.segText, kind === 'task' && s.segTextOn]}>Task</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
               style={[s.segBtn, kind === 'checklist' && s.segOn]}
               onPress={() => setKind('checklist')}
             >
               <Text style={[s.segText, kind === 'checklist' && s.segTextOn]}>Checklist</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.segBtn, kind === 'task' && s.segOn]}
+              onPress={() => setKind('task')}
+            >
+              <Text style={[s.segText, kind === 'task' && s.segTextOn]}>Task</Text>
             </TouchableOpacity>
           </View>
           <Text style={s.help}>
@@ -1305,7 +1305,7 @@ export default function App() {
     <View style={s.root}>
       <Backdrop />
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
-      <View style={[s.header, { paddingTop: TOP }]}>
+      <View style={[s.header, { paddingTop: TOP + 12 }]}>
         <View style={{ flex: 1 }}>
           <Text style={s.brand}>Dovo</Text>
           <Text style={s.headerSub} numberOfLines={1}>
