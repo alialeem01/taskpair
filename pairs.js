@@ -13,7 +13,7 @@ import {
   enableNetwork,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { randomCode, withTimeout, isDoneNow, uid } from './helpers';
+import { randomCode, withTimeout, isDoneNow, itemDone, uid } from './helpers';
 import { applyOutbox } from './pairsLogic';
 import { sendPush } from './push';
 
