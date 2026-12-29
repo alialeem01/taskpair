@@ -6,6 +6,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -21,6 +22,14 @@ export * from './pairsLogic';
 const KEY = 'tp_settings_v2';
 const CACHE_KEY = 'tp_tasks_cache_v1';
 const OUTBOX_KEY = 'tp_outbox_v1';
+
+// Listener retries wait longer after each failure, up to 60 seconds.
+const RETRY_DELAYS = [2500, 5000, 10000, 20000, 40000, 60000];
+const retryDelay = (tries) =>
+  RETRY_DELAYS[Math.min(Math.max(tries, 1) - 1, RETRY_DELAYS.length - 1)];
+// After 3 failed listener attempts, read the list on a timer instead.
+const FALLBACK_AFTER = 3;
+const FALLBACK_EVERY = 10000;
 
 // Last known tasks per list, so the list shows at once when the app opens.
 async function loadTaskCache() {
@@ -397,7 +406,8 @@ export function useSpaces(settings, onMeta, onNewTask) {
 
   // Task lists. Firestore stops a listener for good when it sends an error
   // (for example "Target id already exists" or a network drop). Make a new
-  // listener after a short pause so the list recovers by itself.
+  // listener after a growing pause, up to 60 seconds. If the listener keeps
+  // failing, read the list with a normal read on a timer so the list still updates.
   useEffect(() => {
     if (!meId) return undefined;
     let active = true;
@@ -405,6 +415,10 @@ export function useSpaces(settings, onMeta, onNewTask) {
     const first = {};
     const unsubs = {};
     const timers = {};
+    const pollTimers = {};
+    const pollBusy = {};
+    const tries = {};
+    const fallback = {};
     // Forget lists that are no longer part of this account (for example after unpair).
     setBySpace((prev) => {
       const next = {};
@@ -416,6 +430,47 @@ export function useSpaces(settings, onMeta, onNewTask) {
     setStatus('connecting');
     setError('');
 
+    const applyList = (sp, list) => {
+      setBySpace((prev) => ({ ...prev, [sp]: list }));
+      const nextCache = { ...cacheRef.current, [sp]: list };
+      cacheRef.current = nextCache;
+      saveTaskCache(nextCache);
+      loaded[sp] = true;
+      if (spaces.every((s) => loaded[s])) {
+        setStatus('ok');
+        setError('');
+      }
+    };
+
+    const stopPoll = (sp) => {
+      if (pollTimers[sp]) {
+        clearInterval(pollTimers[sp]);
+        pollTimers[sp] = null;
+      }
+    };
+
+    const poll = (sp) => {
+      if (!active || pollBusy[sp]) return;
+      pollBusy[sp] = true;
+      withTimeout(getDocs(collection(db, 'spaces', sp, 'tasks')), 10000)
+        .then((snap) => {
+          if (!active || !snap || snap === 'timeout') return;
+          applyList(sp, snap.docs.map((d) => ({ ...d.data(), id: d.id, space: sp })));
+        })
+        .catch(() => {})
+        .finally(() => {
+          pollBusy[sp] = false;
+        });
+    };
+
+    const startPoll = (sp) => {
+      if (pollTimers[sp]) return;
+      poll(sp);
+      pollTimers[sp] = setInterval(() => {
+        if (AppState.currentState === 'active') poll(sp);
+      }, FALLBACK_EVERY);
+    };
+
     const listen = (sp) => {
       if (!active) return;
       if (unsubs[sp]) {
@@ -425,21 +480,15 @@ export function useSpaces(settings, onMeta, onNewTask) {
         unsubs[sp] = null;
       }
       first[sp] = true;
-      loaded[sp] = false;
+      if (!fallback[sp]) loaded[sp] = false;
       unsubs[sp] = onSnapshot(
         collection(db, 'spaces', sp, 'tasks'),
         (snap) => {
           if (!active) return;
-          const list = snap.docs.map((d) => ({ ...d.data(), id: d.id, space: sp }));
-          setBySpace((prev) => ({ ...prev, [sp]: list }));
-          const nextCache = { ...cacheRef.current, [sp]: list };
-          cacheRef.current = nextCache;
-          saveTaskCache(nextCache);
-          loaded[sp] = true;
-          if (spaces.every((s) => loaded[s])) {
-            setStatus('ok');
-            setError('');
-          }
+          tries[sp] = 0;
+          fallback[sp] = false;
+          stopPoll(sp);
+          applyList(sp, snap.docs.map((d) => ({ ...d.data(), id: d.id, space: sp })));
           if (!first[sp]) {
             snap.docChanges().forEach((ch) => {
               if (ch.type === 'added' && !ch.doc.metadata.hasPendingWrites && cb.current.onNewTask) {
@@ -455,14 +504,21 @@ export function useSpaces(settings, onMeta, onNewTask) {
             unsubs[sp]();
           } catch (e) {}
           unsubs[sp] = null;
-          loaded[sp] = false;
-          setStatus('error');
-          setError(String(err && err.message ? err.message : err));
+          tries[sp] = (tries[sp] || 0) + 1;
+          if (!fallback[sp]) {
+            loaded[sp] = false;
+            setStatus('error');
+            setError(String(err && err.message ? err.message : err));
+          }
+          if (tries[sp] >= FALLBACK_AFTER) {
+            fallback[sp] = true;
+            startPoll(sp);
+          }
           if (timers[sp]) clearTimeout(timers[sp]);
           timers[sp] = setTimeout(() => {
             timers[sp] = null;
             listen(sp);
-          }, 2500);
+          }, retryDelay(tries[sp]));
         }
       );
     };
@@ -472,6 +528,7 @@ export function useSpaces(settings, onMeta, onNewTask) {
       active = false;
       spaces.forEach((sp) => {
         if (timers[sp]) clearTimeout(timers[sp]);
+        stopPoll(sp);
         if (unsubs[sp]) {
           try {
             unsubs[sp]();
@@ -500,6 +557,7 @@ export function useSpaces(settings, onMeta, onNewTask) {
     };
     const unsubs = {};
     const retryTimers = {};
+    const metaTries = {};
     const listenMeta = (p) => {
       if (!active) return;
       if (unsubs[p.space]) {
@@ -511,6 +569,7 @@ export function useSpaces(settings, onMeta, onNewTask) {
       unsubs[p.space] = onSnapshot(
         metaRef(p.space),
         (snap) => {
+          metaTries[p.space] = 0;
           if (snap.exists() && cb.current.onMeta) cb.current.onMeta(p.space, snap.data());
         },
         () => {
@@ -519,11 +578,12 @@ export function useSpaces(settings, onMeta, onNewTask) {
             unsubs[p.space]();
           } catch (e) {}
           unsubs[p.space] = null;
+          metaTries[p.space] = (metaTries[p.space] || 0) + 1;
           if (retryTimers[p.space]) clearTimeout(retryTimers[p.space]);
           retryTimers[p.space] = setTimeout(() => {
             retryTimers[p.space] = null;
             listenMeta(p);
-          }, 2500);
+          }, retryDelay(metaTries[p.space]));
         }
       );
     };

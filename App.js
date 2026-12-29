@@ -356,11 +356,12 @@ function UpdateBanner({ update, onClose, onRetry, onBrowser, onInstall, bottomOf
   );
 }
 
-// Small dialog for the assignee to send a message about a task or one checklist item.
+// Small dialog to send a message about a task or one checklist item, or to reply to one.
 function MessageModal({ target, onClose, onSend }) {
   const [text, setText] = useState('');
   if (!target) return null;
   const item = target.item;
+  const reply = target.reply;
   function submit() {
     const v = text.trim();
     if (!v) return;
@@ -372,18 +373,27 @@ function MessageModal({ target, onClose, onSend }) {
       <View style={s.modalWrap}>
         <View style={s.modalCard}>
           <Text style={s.modalTitle}>
-            {item ? 'Message about this item' : `Message about this ${target.kind}`}
+            {reply
+              ? `Reply to ${reply.by}`
+              : item
+                ? 'Message about this item'
+                : `Message about this ${target.kind}`}
           </Text>
           {item ? (
             <Text style={s.modalItem} numberOfLines={2}>
               {item.text}
             </Text>
           ) : null}
+          {reply ? (
+            <Text style={s.modalReply} numberOfLines={3}>
+              “{reply.text}”
+            </Text>
+          ) : null}
           <TextInput
             style={[s.input, { minHeight: 90, marginTop: 12 }]}
             value={text}
             onChangeText={setText}
-            placeholder="Type your message"
+            placeholder={reply ? 'Type your reply' : 'Type your message'}
             multiline
             autoFocus
           />
@@ -1180,25 +1190,49 @@ export default function App() {
   const showAlert = (e) => Alert.alert('Could not update', errText(e));
 
   const openMessage = (task, item) => {
-    setMsgTarget({ task, item: item || null, kind: taskKind(task) });
+    setMsgTarget({ task, item: item || null, kind: taskKind(task), reply: null });
   };
 
-  // The assignee sends a message about the task or one item. It saves through the
-  // outbox, so it works without internet and reaches the creator when synced.
+  // Reply to a message from the other person. A reply to an item message stays
+  // on the same item, also when that item was changed or removed later.
+  const openReply = (task, c) => {
+    const item = c.itemId ? (task.items || []).find((x) => x.id === c.itemId) || null : null;
+    setMsgTarget({
+      task,
+      item,
+      kind: taskKind(task),
+      reply: {
+        id: c.id,
+        by: c.by,
+        text: c.text,
+        itemId: c.itemId || '',
+        itemText: c.itemText || '',
+      },
+    });
+  };
+
+  // The assignee sends a message about the task or one item. Either person can
+  // reply to a message. It saves through the outbox, so it works without internet.
   function sendMessage(text) {
     const target = msgTarget;
     if (!target) return;
     const fresh = tasks.find((x) => x.id === target.task.id && x.space === target.task.space) || target.task;
     const item = target.item;
+    const reply = target.reply;
     const msg = {
       id: uid(),
       text,
-      itemId: item ? item.id : '',
-      itemText: item ? item.text : '',
+      itemId: reply ? reply.itemId : item ? item.id : '',
+      itemText: reply ? reply.itemText : item ? item.text : '',
       by: settings.me,
       byId: meId,
       at: Date.now(),
     };
+    if (reply) {
+      msg.replyToId = reply.id;
+      msg.replyToBy = reply.by;
+      msg.replyToText = reply.text;
+    }
     const comments = (fresh.comments || []).concat(msg);
     setMsgTarget(null);
     selfTapRef.current['m:' + (fresh.space || '') + ':' + fresh.id + ':' + msg.id] = Date.now();
@@ -1338,11 +1372,27 @@ export default function App() {
             {(t.comments || []).map((c) => (
               <View key={c.id} style={s.msg}>
                 {c.itemText ? <Text style={s.msgItem}>On: {c.itemText}</Text> : null}
+                {c.replyToText ? (
+                  <Text style={s.msgReply} numberOfLines={2}>
+                    Reply to {c.replyToBy}: {c.replyToText}
+                  </Text>
+                ) : null}
                 <Text style={s.msgText}>{c.text}</Text>
-                <Text style={s.msgMeta}>
-                  {c.by}
-                  {c.at ? ' · ' + fmt(c.at) : ''}
-                </Text>
+                <View style={s.msgFoot}>
+                  <Text style={s.msgMeta}>
+                    {c.by}
+                    {c.at ? ' · ' + fmt(c.at) : ''}
+                  </Text>
+                  {c.byId !== meId ? (
+                    <TouchableOpacity
+                      style={s.replyBtn}
+                      onPress={() => openReply(t, c)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Text style={s.replyText}>Reply</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
               </View>
             ))}
           </View>
@@ -1713,7 +1763,26 @@ const s = StyleSheet.create({
   },
   msgItem: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark, marginBottom: 2 },
   msgText: { fontSize: 14, color: COLORS.text, lineHeight: 19 },
-  msgMeta: { fontSize: 11, color: COLORS.muted, marginTop: 4 },
+  msgReply: {
+    fontSize: 12,
+    color: COLORS.muted,
+    borderLeftWidth: 2,
+    borderLeftColor: COLORS.primary,
+    paddingLeft: 8,
+    marginBottom: 6,
+    lineHeight: 16,
+  },
+  msgFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  msgMeta: { fontSize: 11, color: COLORS.muted },
+  replyBtn: {
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  replyText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
   msgBtn: {
     alignSelf: 'flex-start',
     borderWidth: 1,
@@ -1860,5 +1929,15 @@ const s = StyleSheet.create({
   addBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   modalTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text },
   modalItem: { fontSize: 13, color: COLORS.muted, marginTop: 4 },
+  modalReply: {
+    fontSize: 13,
+    color: COLORS.muted,
+    fontStyle: 'italic',
+    borderLeftWidth: 2,
+    borderLeftColor: COLORS.primary,
+    paddingLeft: 8,
+    marginTop: 8,
+    lineHeight: 18,
+  },
   modalBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
 });
