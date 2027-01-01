@@ -52,7 +52,9 @@ export async function registerPush(settings) {
           .catch(() => false)
       )
     );
-    if (done.every(Boolean)) await AsyncStorage.setItem(REG_KEY, sig).catch(() => {});
+    // Until every space can reach this phone, keep push off so local alerts still fire.
+    if (!done.every(Boolean)) return '';
+    await AsyncStorage.setItem(REG_KEY, sig).catch(() => {});
     return token;
   } catch (e) {
     return '';

@@ -59,11 +59,18 @@ import {
   taskKind,
 } from './backgroundSync';
 import { REPEATS, uid, fmt, isDoneNow, itemDone } from './helpers';
-// Top space below the phone status bar. Uses the real safe-area inset,
-// so it is correct on phones that draw the app behind the status bar.
+// Top space below the phone status bar and notch. Uses the real safe-area
+// inset. The 24 fallback covers the tallest common cutout, so the app name
+// never sits under the camera or the clock.
 function useTop() {
   const insets = useSafeAreaInsets();
-  return (insets.top || StatusBar.currentHeight || 24) + 8;
+  return Math.max(insets.top || 0, StatusBar.currentHeight || 0, 24) + 8;
+}
+
+// Bottom space above the Android gesture bar or 3-button nav bar.
+function useBottom() {
+  const insets = useSafeAreaInsets();
+  return insets.bottom || 0;
 }
 
 // Opens the Android date picker, then the time picker. Calls onPicked(timestampMs).
@@ -102,7 +109,7 @@ function Backdrop() {
 function ScreenBar({ title, onBack }) {
   const TOP = useTop();
   return (
-    <View style={[s.screenBar, { paddingTop: TOP }]}>
+    <View style={[s.screenBar, { paddingTop: TOP + 6 }]}>
       <TouchableOpacity style={s.backBtn} onPress={onBack} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
         <Text style={s.link}>Back</Text>
       </TouchableOpacity>
@@ -116,6 +123,7 @@ function ScreenBar({ title, onBack }) {
 
 function FirstRunScreen({ onContinue }) {
   const TOP = useTop();
+  const BOTTOM = useBottom();
   const [name, setName] = useState('');
 
   function submit() {
@@ -132,7 +140,7 @@ function FirstRunScreen({ onContinue }) {
       <Backdrop />
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <ScrollView
-        contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 }}
+        contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 + BOTTOM }}
         keyboardShouldPersistTaps="handled"
       >
         <Text style={s.h1}>Welcome to Dovo</Text>
@@ -155,6 +163,7 @@ function FirstRunScreen({ onContinue }) {
 
 function AcceptScreen({ invite, settings, onAccept, onDecline }) {
   const TOP = useTop();
+  const BOTTOM = useBottom();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const needsName = !settings;
@@ -178,7 +187,7 @@ function AcceptScreen({ invite, settings, onAccept, onDecline }) {
       <Backdrop />
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <ScrollView
-        contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 }}
+        contentContainerStyle={{ paddingTop: TOP + 24, paddingHorizontal: 20, paddingBottom: 48 + BOTTOM }}
         keyboardShouldPersistTaps="handled"
       >
         <Text style={s.h1}>Invitation</Text>
@@ -211,6 +220,7 @@ function AcceptScreen({ invite, settings, onAccept, onDecline }) {
 // ---------------------------------------------------------------- People
 
 function PeopleScreen({ settings, onBack, onInvite, onShareAgain, onUnpair, onJoin }) {
+  const BOTTOM = useBottom();
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const pairs = settings.pairs || [];
@@ -229,7 +239,7 @@ function PeopleScreen({ settings, onBack, onInvite, onShareAgain, onUnpair, onJo
       <Backdrop />
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <ScreenBar title="People" onBack={onBack} />
-      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 48 + BOTTOM }} keyboardShouldPersistTaps="handled">
         <TouchableOpacity style={s.btnPrimary} onPress={onInvite}>
           <Text style={s.btnPrimaryText}>Invite someone</Text>
         </TouchableOpacity>
@@ -291,9 +301,10 @@ function PeopleScreen({ settings, onBack, onInvite, onShareAgain, onUnpair, onJo
 // In-app update progress. The app downloads the new APK itself and opens the Android installer.
 // It shows as a small banner, so the update runs in the background while the app stays usable.
 function UpdateBanner({ update, onClose, onRetry, onBrowser, onInstall, bottomOffset }) {
+  const BOTTOM = useBottom();
   if (!update) return null;
   return (
-    <View style={[s.updateBanner, { bottom: bottomOffset || 24 }]}>
+    <View style={[s.updateBanner, { bottom: (bottomOffset || 24) + BOTTOM }]}>
       <View style={s.updateHead}>
         <Text style={s.updateTitle}>
           {update.stage === 'error'
@@ -365,7 +376,7 @@ function MessageModal({ target, onClose, onSend }) {
     onSend(v);
   }
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible transparent statusBarTranslucent animationType="fade" onRequestClose={onClose}>
       <View style={s.modalWrap}>
         <View style={s.modalCard}>
           <Text style={s.modalTitle}>
@@ -413,12 +424,13 @@ function MessageModal({ target, onClose, onSend }) {
 // ---------------------------------------------------------------- Settings
 
 function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack, onTest, onCheckUpdate, onUpdateClose, onUpdateRetry, onUpdateBrowser, onUpdateInstall }) {
+  const BOTTOM = useBottom();
   return (
     <View style={s.root}>
       <Backdrop />
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <ScreenBar title="Settings" onBack={onBack} />
-      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 }}>
+      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 + BOTTOM }}>
         <Text style={s.label}>Account</Text>
         <Text style={s.help}>Signed in as {settings.me}</Text>
 
@@ -460,6 +472,7 @@ function SettingsScreen({ settings, checking, update, pushOn, pushReady, onBack,
 
 function Editor({ task, live, settings, onClose }) {
   const TOP = useTop();
+  const BOTTOM = useBottom();
   const isNew = !task.id;
   const options = assigneeOptions(settings);
   const defaultTarget = options.find((o) => o.key !== 'me') || options[0];
@@ -511,6 +524,11 @@ function Editor({ task, live, settings, onClose }) {
       remindAt: remindAt || null,
       repeat,
     };
+    if (!isNew && kind === 'task' && (task.items || []).length) {
+      // A checklist turned into a task starts open.
+      data.done = false;
+      data.doneAt = null;
+    }
     if (!isNew && kind === 'checklist') {
       // Keep the ticks the assignee made while this screen was open.
       const newest = live || task;
@@ -531,17 +549,18 @@ function Editor({ task, live, settings, onClose }) {
       let res;
       if (isNew) {
         const target = options.find((o) => o.key === assignKey) || options[0];
-        res = await addTask(settings, target, data);
-        // Tell the assignee at once when push is set up.
-        if (res !== 'timeout' && target.id !== settings.meId) {
-          sendPush(
-            target.space,
-            target.id,
-            `${settings.me} sent you a ${kind === 'checklist' ? 'checklist' : 'task'}`,
-            kind === 'checklist' ? `Checklist: ${pending.length} items` : data.title || '',
-            {}
-          ).catch(() => {});
-        }
+        // The push rides with the queued write, so it is sent when internet is there.
+        const push =
+          target.id !== settings.meId
+            ? {
+                space: target.space,
+                userId: target.id,
+                title: `${settings.me} sent you a ${kind === 'checklist' ? 'checklist' : 'task'}`,
+                body: kind === 'checklist' ? `Checklist: ${pending.length} items` : data.title || '',
+                data: {},
+              }
+            : null;
+        res = await addTask(settings, target, data, push);
       } else {
         res = await editTask(task, data);
       }
@@ -573,15 +592,19 @@ function Editor({ task, live, settings, onClose }) {
   }
 
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
+    <Modal visible statusBarTranslucent animationType="slide" onRequestClose={onClose}>
       <View style={s.root}>
         <Backdrop />
-        <View style={[s.editorBar, { paddingTop: TOP }]}>
+        <View style={[s.editorBar, { paddingTop: TOP + 6 }]}>
+          <TouchableOpacity style={s.backBtn} onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Text style={s.link}>Back</Text>
+          </TouchableOpacity>
           <Text style={s.editorTitle}>{isNew ? 'New' : 'Edit'}</Text>
+          <View style={s.backBtn} />
         </View>
 
         <ScrollView
-          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 48 }}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 48 + BOTTOM }}
           keyboardShouldPersistTaps="handled"
         >
           <Text style={s.label}>Type</Text>
@@ -738,6 +761,7 @@ function Editor({ task, live, settings, onClose }) {
 
 export default function App() {
   const TOP = useTop();
+  const BOTTOM = useBottom();
   const [settings, setSettings] = useState(undefined); // undefined = loading, null = first run
   const settingsRef = useRef(null);
   const [invite, setInvite] = useState(null); // { space, from } or null
@@ -1425,7 +1449,7 @@ export default function App() {
     <View style={s.root}>
       <Backdrop />
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
-      <View style={[s.header, { paddingTop: TOP + 12 }]}>
+      <View style={[s.header, { paddingTop: TOP + 18 }]}>
         <View style={{ flex: 1 }}>
           <Text style={s.brand}>Dovo</Text>
           <Text style={s.headerSub} numberOfLines={1}>
@@ -1463,7 +1487,7 @@ export default function App() {
         initialNumToRender={12}
         maxToRenderPerBatch={12}
         windowSize={7}
-        contentContainerStyle={{ padding: 16, paddingTop: 14, paddingBottom: 140 }}
+        contentContainerStyle={{ padding: 16, paddingTop: 14, paddingBottom: 140 + BOTTOM }}
         ListEmptyComponent={
           <Text style={[s.help, { textAlign: 'center', marginTop: 40 }]}>
             No tasks yet. Tap + New to add one.
@@ -1471,7 +1495,7 @@ export default function App() {
         }
       />
 
-      <TouchableOpacity style={s.fab} onPress={() => setEditing({})} activeOpacity={0.85}>
+      <TouchableOpacity style={[s.fab, { bottom: 28 + BOTTOM }]} onPress={() => setEditing({})} activeOpacity={0.85}>
         <Text style={s.fabText}>+ New</Text>
       </TouchableOpacity>
 
@@ -1872,15 +1896,15 @@ const s = StyleSheet.create({
   },
   progressFill: { height: 6, backgroundColor: COLORS.accent },
   editorBar: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     paddingHorizontal: 20,
-    paddingBottom: 10,
+    paddingBottom: 12,
     backgroundColor: COLORS.bg,
     borderBottomWidth: 2,
     borderBottomColor: COLORS.line,
   },
-  editorTitle: { fontSize: 20, fontWeight: '900', color: COLORS.text, textAlign: 'center' },
+  editorTitle: { flex: 1, fontSize: 20, fontWeight: '900', color: COLORS.text, textAlign: 'center' },
   itemRow: {
     ...EDGE,
     borderBottomWidth: 3,

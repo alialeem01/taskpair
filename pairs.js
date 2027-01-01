@@ -267,7 +267,8 @@ export async function unpairSpace(settings, space) {
 // once and the outbox sends it when the internet is there.
 
 // data = { title, notes, items, remindAt, repeat }. target = one entry of assigneeOptions().
-export async function addTask(settings, target, data) {
+// push is optional and rides with the queued write, so it also works offline.
+export async function addTask(settings, target, data, push) {
   await ensureOutbox();
   const id = uid();
   const now = Date.now();
@@ -282,7 +283,9 @@ export async function addTask(settings, target, data) {
     done: false,
     doneAt: null,
   };
-  enqueue({ op: 'set', space: target.space, taskId: id, data: task });
+  const op = { op: 'set', space: target.space, taskId: id, data: task };
+  if (push) op.push = push;
+  enqueue(op);
   return id;
 }
 
@@ -305,11 +308,12 @@ export async function removeTask(task) {
 export async function toggleTask(task) {
   await ensureOutbox();
   const now = Date.now();
+  const done = !isDoneNow(task);
   enqueue({
     op: 'edit',
     space: task.space,
     taskId: task.id,
-    data: { done: !isDoneNow(task), doneAt: now, updatedAt: now },
+    data: { done, doneAt: done ? now : null, updatedAt: now },
   });
 }
 
@@ -323,9 +327,11 @@ export async function toggleItem(task, item) {
   // still waiting in the outbox. Fast taps on several items then all count.
   const pending = outbox.filter((o) => o.space === task.space && o.taskId === task.id);
   const cur = pending.length ? applyOutbox([task], pending)[0] || task : task;
-  const next = (cur.items || []).map((x) =>
-    x.id === item.id ? { ...x, done: !itemDone(cur, x), doneAt: now } : x
-  );
+  const next = (cur.items || []).map((x) => {
+    if (x.id !== item.id) return x;
+    const doneNow = !itemDone(cur, x);
+    return { ...x, done: doneNow, doneAt: doneNow ? now : null };
+  });
   const allDone = next.length > 0 && next.every((x) => itemDone(cur, x));
   const wasDone = isDoneNow(cur);
   const data = { items: next, updatedAt: now };

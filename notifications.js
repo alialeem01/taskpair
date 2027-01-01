@@ -57,7 +57,8 @@ async function doSync(tasks, myId) {
     } else if (repeat === 'weekly') {
       trigger = { type: T.WEEKLY, weekday: when.getDay() + 1, hour, minute, channelId: CHANNEL };
     } else if (repeat === 'monthly') {
-      trigger = { type: T.MONTHLY, day: when.getDate(), hour, minute, channelId: CHANNEL };
+      // expo validates day against the current month unless month is set; it drops month after that.
+      trigger = { type: T.MONTHLY, day: when.getDate(), month: when.getMonth(), hour, minute, channelId: CHANNEL };
     } else {
       trigger = { type: T.DATE, date: when, channelId: CHANNEL };
     }
