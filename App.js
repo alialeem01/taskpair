@@ -18,7 +18,6 @@ import {
 } from 'react-native';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import * as Notifications from 'expo-notifications';
 import {
   APP_VERSION,
@@ -94,16 +93,9 @@ function pickDateTime(initial, onPicked) {
 
 const errText = (e) => String(e && e.message ? e.message : e);
 
-// Liquid glass background used by every screen.
+// Flat paper background used by every screen.
 function Backdrop() {
-  return (
-    <LinearGradient
-      colors={['#E9EFFF', '#F5ECFF', '#E3F6FC']}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={StyleSheet.absoluteFill}
-    />
-  );
+  return <View style={[StyleSheet.absoluteFill, { backgroundColor: COLORS.bg }]} />;
 }
 
 // Bar with a Back button and a centered title.
@@ -359,6 +351,10 @@ function UpdateBanner({ update, onClose, onRetry, onBrowser, onInstall, bottomOf
 // Small dialog to send a message about a task or one checklist item, or to reply to one.
 function MessageModal({ target, onClose, onSend }) {
   const [text, setText] = useState('');
+  // Start empty each time the dialog opens, also after Cancel kept the old text.
+  useEffect(() => {
+    setText('');
+  }, [target]);
   if (!target) return null;
   const item = target.item;
   const reply = target.reply;
@@ -1237,13 +1233,19 @@ export default function App() {
     setMsgTarget(null);
     selfTapRef.current['m:' + (fresh.space || '') + ':' + fresh.id + ':' + msg.id] = Date.now();
     // The push is queued with the message, so it is sent when internet is there.
+    // It goes to the other person, also when the creator replies to the assignee.
+    const otherId = fresh.createdById !== meId ? fresh.createdById : fresh.assigneeId;
     const push =
-      fresh.createdById !== meId
+      otherId && otherId !== meId
         ? {
             space: fresh.space,
-            userId: fresh.createdById,
+            userId: otherId,
             title: `${settings.me} sent a message`,
-            body: item ? `${item.text}: ${text}` : `${taskLabel(fresh)}: ${text}`,
+            body: item
+              ? `${item.text}: ${text}`
+              : reply && reply.itemText
+                ? `${reply.itemText}: ${text}`
+                : `${taskLabel(fresh)}: ${text}`,
             data: { taskId: fresh.id, msgId: msg.id },
           }
         : null;
@@ -1281,38 +1283,49 @@ export default function App() {
       }
     };
     return (
-      <View style={s.card}>
+      <View style={[s.card, !hasItems && s.cardTask]}>
         <View style={s.cardTop}>
           {hasItems ? null : (
           <TouchableOpacity
             onPress={markDone}
-            style={[s.check, done && s.checkOn]}
+            style={[s.check, s.checkBlue, done && s.checkDoneBlue]}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
-            {done ? <Text style={s.checkMark}>✓</Text> : null}
+            {done ? <Text style={[s.checkMark, s.checkMarkBlue]}>✓</Text> : null}
           </TouchableOpacity>
           )}
           <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.85} onPress={() => setEditing(t)}>
-            {t.type === 'checklist' ? null : (
-              <Text style={[s.cardTitle, done && s.strike]}>{t.title}</Text>
+            {hasItems ? (
+              <>
+                <Text style={s.kicker}>From {t.createdBy} · Checklist</Text>
+                <Text style={s.cardTitle}>
+                  {doneCount} of {items.length} done
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={[s.kicker, s.kickerBlue]}>
+                  From {t.createdBy} to {t.assignee}
+                </Text>
+                <Text style={[s.cardTitle, s.titleBlue, done && s.strikeBlue]}>{t.title}</Text>
+              </>
             )}
-            <Text style={s.meta}>
-              From {t.createdBy} to {t.assignee}
-            </Text>
             {t.remindAt ? (
-              <Text style={s.meta}>
+              <Text style={[s.meta, !hasItems && s.metaBlue]}>
                 Reminder: {fmt(t.remindAt)}
                 {t.repeat && t.repeat !== 'none' ? `, repeats ${t.repeat}` : ''}
               </Text>
             ) : null}
-            {t.notes ? <Text style={s.meta}>{t.notes}</Text> : null}
-            {items.length ? (
-              <Text style={s.meta}>
-                Checklist {doneCount}/{items.length}
-              </Text>
-            ) : null}
+            {t.notes ? <Text style={[s.meta, !hasItems && s.metaBlue]}>{t.notes}</Text> : null}
           </TouchableOpacity>
         </View>
+        {hasItems ? (
+          <View style={s.strip}>
+            {items.map((it) => (
+              <View key={it.id} style={[s.stripSeg, itemDone(t, it) && s.stripOn]} />
+            ))}
+          </View>
+        ) : null}
         {items.map((it) => {
           const d = itemDone(t, it);
           return (
@@ -1416,7 +1429,7 @@ export default function App() {
         <View style={{ flex: 1 }}>
           <Text style={s.brand}>Dovo</Text>
           <Text style={s.headerSub} numberOfLines={1}>
-            {settings.me}  ·  v{APP_VERSION}
+            {settings.me} · {openTasks.length} open
           </Text>
         </View>
         <TouchableOpacity style={s.pillBtn} onPress={() => setScreen('people')}>
@@ -1459,14 +1472,7 @@ export default function App() {
       />
 
       <TouchableOpacity style={s.fab} onPress={() => setEditing({})} activeOpacity={0.85}>
-        <LinearGradient
-          colors={['#6366F1', '#8B5CF6']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={s.fabGrad}
-        >
-          <Text style={s.fabText}>+ New</Text>
-        </LinearGradient>
+        <Text style={s.fabText}>+ New</Text>
       </TouchableOpacity>
 
       {editing ? (
@@ -1495,449 +1501,423 @@ export default function App() {
 
 // ---------------------------------------------------------------- Styles
 
+// Bold outline look: ink borders, hard bottom edge (works on Android without
+// shadow blur), one electric blue action, yellow for messages.
 const COLORS = {
-  bg: '#EEF2FF',
+  bg: '#F1F3F7',
   card: '#FFFFFF',
-  glass: 'rgba(255,255,255,0.5)',
-  glassLine: 'rgba(255,255,255,0.95)',
-  cardLine: 'rgba(91,92,230,0.12)',
-  text: '#1E1B4B',
-  muted: '#5B6085',
-  primary: '#5B5CE6',
-  primaryDark: '#3730A3',
-  accent: '#F59E0B',
-  danger: '#DC2626',
-  warn: 'rgba(255,214,102,0.35)',
-  bad: 'rgba(254,178,178,0.4)',
+  text: '#10131A',
+  muted: '#5A6274',
+  primary: '#2B4BFF',
+  primaryDark: '#10131A',
+  accent: '#FFDE3B',
+  danger: '#D92D2D',
+  warn: '#FFDE3B',
+  bad: '#FFD6D6',
+  line: '#10131A',
+  blueSoft: '#D6DEFF',
+  yellowSoft: '#FFF6CC',
+  dash: '#D5DAE6',
+  tickOff: '#E1E5EE',
 };
 
-const SHADOW = {
-  shadowColor: '#3B3FA8',
-  shadowOpacity: 0.12,
-  shadowRadius: 16,
-  shadowOffset: { width: 0, height: 8 },
-  elevation: 3,
-};
+// Outline plus a thick bottom edge. Android elevation makes a grey blur, so
+// the "stamp" edge is done with a bottom border instead.
+const EDGE = { borderWidth: 2, borderColor: COLORS.line, borderBottomWidth: 5 };
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 16,
-    marginTop: 8,
-    paddingHorizontal: 18,
-    paddingBottom: 14,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 26,
-    borderWidth: 1,
-    borderColor: COLORS.cardLine,
-    ...SHADOW,
+    marginHorizontal: 20,
+    marginTop: 6,
+    paddingBottom: 12,
   },
-  brand: { fontSize: 26, fontWeight: '800', color: COLORS.text, letterSpacing: 0.2 },
-  headerSub: { fontSize: 12, color: COLORS.muted, marginTop: 3, fontWeight: '500' },
+  brand: { fontSize: 32, fontWeight: '900', color: COLORS.text, letterSpacing: -0.8 },
+  headerSub: { fontSize: 13, color: COLORS.muted, marginTop: 4, fontWeight: '600' },
   pillBtn: {
-    borderWidth: 1,
-    borderColor: COLORS.glassLine,
-    backgroundColor: 'rgba(255,255,255,0.6)',
-    borderRadius: 18,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
+    ...EDGE,
+    borderBottomWidth: 4,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     marginRight: 8,
   },
-  pillBtnText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
+  pillBtnText: { color: COLORS.text, fontSize: 13, fontWeight: '800' },
   settingsBtn: {
-    backgroundColor: 'rgba(91,92,230,0.9)',
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.35)',
-    elevation: 2,
+    ...EDGE,
+    borderBottomWidth: 4,
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  settingsBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  h1: { fontSize: 28, fontWeight: '800', color: COLORS.text, letterSpacing: 0.2 },
-  help: { fontSize: 13, color: COLORS.muted, marginTop: 4, marginBottom: 8, lineHeight: 19 },
+  settingsBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  h1: { fontSize: 30, fontWeight: '900', color: COLORS.text, letterSpacing: -0.6 },
+  help: { fontSize: 13, color: COLORS.muted, marginTop: 4, marginBottom: 8, lineHeight: 19, fontWeight: '600' },
   label: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: COLORS.text,
     marginTop: 16,
-    marginBottom: 6,
+    marginBottom: 7,
   },
   input: {
-    backgroundColor: 'rgba(255,255,255,0.6)',
-    borderWidth: 1,
-    borderColor: COLORS.glassLine,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 15,
+    fontWeight: '600',
     color: COLORS.text,
     marginBottom: 10,
   },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 6 },
-  link: { color: COLORS.primary, fontSize: 16, fontWeight: '700' },
+  link: { color: COLORS.primary, fontSize: 16, fontWeight: '900' },
   chip: {
     paddingHorizontal: 14,
     paddingVertical: 9,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: COLORS.glassLine,
-    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    backgroundColor: '#FFFFFF',
   },
   chipOn: {
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    borderColor: COLORS.primary,
-    borderWidth: 2,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.line,
   },
-  chipText: { color: COLORS.text, fontSize: 14 },
-  chipTextOn: { color: COLORS.primary, fontWeight: '700' },
+  chipText: { color: COLORS.text, fontSize: 14, fontWeight: '800' },
+  chipTextOn: { color: '#FFFFFF', fontWeight: '900' },
   seg: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(255,255,255,0.38)',
-    borderRadius: 20,
-    padding: 5,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 4,
     gap: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.8)',
+    borderWidth: 2,
+    borderColor: COLORS.line,
     marginTop: 6,
   },
   segBtn: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 11,
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: 'transparent',
+    paddingVertical: 9,
+    borderRadius: 9,
   },
-  segOn: {
-    backgroundColor: '#FFFFFF',
-    borderColor: COLORS.primary,
-    elevation: 2,
-    shadowColor: '#3B3FA8',
-    shadowOpacity: 0.14,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  segText: { fontSize: 15, color: COLORS.muted, fontWeight: '600' },
-  segTextOn: { color: COLORS.primary, fontWeight: '800' },
+  segOn: { backgroundColor: COLORS.text },
+  segText: { fontSize: 14, color: COLORS.muted, fontWeight: '800' },
+  segTextOn: { color: '#FFFFFF', fontWeight: '900' },
   btnPrimary: {
-    backgroundColor: 'rgba(91,92,230,0.92)',
+    ...EDGE,
+    borderBottomWidth: 6,
+    backgroundColor: COLORS.primary,
     borderRadius: 16,
     paddingVertical: 15,
     alignItems: 'center',
     marginTop: 24,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.35)',
-    shadowColor: COLORS.primary,
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
   },
-  btnPrimaryText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  btnPrimaryText: { color: '#FFFFFF', fontSize: 17, fontWeight: '900' },
   btnGhost: {
-    borderWidth: 1,
-    borderColor: COLORS.glassLine,
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingVertical: 10,
   },
   btnGhostWide: {
-    borderWidth: 1,
-    borderColor: COLORS.glassLine,
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderRadius: 16,
-    paddingVertical: 14,
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingVertical: 13,
     alignItems: 'center',
     marginTop: 12,
   },
-  btnGhostText: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
+  btnGhostText: { color: COLORS.text, fontSize: 15, fontWeight: '800' },
   btnDanger: {
-    borderWidth: 1,
-    borderColor: 'rgba(220,38,38,0.5)',
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderRadius: 16,
-    paddingVertical: 14,
+    borderWidth: 2,
+    borderColor: COLORS.danger,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingVertical: 13,
     alignItems: 'center',
     marginTop: 24,
   },
-  btnDangerText: { color: COLORS.danger, fontSize: 16, fontWeight: '700' },
-  banner: { backgroundColor: COLORS.warn, paddingHorizontal: 20, paddingVertical: 10 },
-  bannerBad: { backgroundColor: COLORS.bad, paddingHorizontal: 20, paddingVertical: 10 },
-  bannerText: { fontSize: 13, color: COLORS.text, fontWeight: '500' },
-  tabs: {
-    flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 14,
-    backgroundColor: 'rgba(255,255,255,0.38)',
-    borderRadius: 20,
-    padding: 5,
-    gap: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.8)',
+  btnDangerText: { color: COLORS.danger, fontSize: 16, fontWeight: '900' },
+  banner: {
+    backgroundColor: COLORS.warn,
+    borderBottomWidth: 2,
+    borderBottomColor: COLORS.line,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
   },
+  bannerBad: {
+    backgroundColor: COLORS.bad,
+    borderBottomWidth: 2,
+    borderBottomColor: COLORS.line,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  bannerText: { fontSize: 13, color: COLORS.text, fontWeight: '700' },
   sectionLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.muted,
     marginTop: 8,
     marginBottom: 10,
     marginLeft: 4,
   },
-  tab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderRadius: 15,
-  },
-  tabOn: {
-    backgroundColor: '#FFFFFF',
-    elevation: 2,
-    shadowColor: '#3B3FA8',
-    shadowOpacity: 0.14,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  tabText: { fontSize: 14, color: COLORS.muted, fontWeight: '600' },
-  tabTextOn: { color: COLORS.primary, fontWeight: '700' },
   card: {
+    ...EDGE,
     backgroundColor: COLORS.card,
-    borderRadius: 24,
-    padding: 16,
+    borderRadius: 16,
+    padding: 14,
     marginBottom: 14,
-    borderWidth: 1,
-    borderColor: COLORS.cardLine,
-    ...SHADOW,
   },
+  cardTask: { backgroundColor: COLORS.primary },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  cardTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text },
+  kicker: { fontSize: 12, fontWeight: '800', color: COLORS.muted, marginBottom: 3 },
+  kickerBlue: { color: COLORS.blueSoft },
+  cardTitle: { fontSize: 19, fontWeight: '900', color: COLORS.text, letterSpacing: -0.2 },
+  titleBlue: { color: '#FFFFFF' },
   strike: { textDecorationLine: 'line-through', color: COLORS.muted },
-  meta: { fontSize: 13, color: COLORS.muted, marginTop: 4, lineHeight: 18 },
+  strikeBlue: { textDecorationLine: 'line-through', color: COLORS.blueSoft },
+  meta: { fontSize: 12.5, color: COLORS.muted, marginTop: 4, lineHeight: 18, fontWeight: '600' },
+  metaBlue: { color: COLORS.blueSoft },
+  strip: { flexDirection: 'row', gap: 4, marginTop: 10 },
+  stripSeg: {
+    flex: 1,
+    height: 8,
+    borderRadius: 3,
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.tickOff,
+  },
+  stripOn: { backgroundColor: COLORS.accent },
   check: {
     width: 28,
     height: 28,
-    borderRadius: 14,
+    borderRadius: 7,
     borderWidth: 2,
-    borderColor: 'rgba(91,92,230,0.85)',
-    backgroundColor: 'rgba(255,255,255,0.6)',
+    borderColor: COLORS.line,
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
   },
-  checkOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  checkMark: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  subRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, marginLeft: 40, paddingVertical: 6, minHeight: 36 },
+  checkBlue: { borderColor: '#FFFFFF', backgroundColor: 'transparent' },
+  checkOn: { backgroundColor: COLORS.primary, borderColor: COLORS.line },
+  checkDoneBlue: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  checkMark: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  checkMarkBlue: { color: COLORS.primary },
+  subRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
+    paddingTop: 8,
+    paddingBottom: 4,
+    borderTopWidth: 2,
+    borderTopColor: COLORS.dash,
+    borderStyle: 'dashed',
+    minHeight: 40,
+  },
   subRowFlush: { marginLeft: 0 },
   subCheck: {
     width: 24,
     height: 24,
-    borderRadius: 12,
+    borderRadius: 6,
     borderWidth: 2,
-    borderColor: COLORS.primary,
+    borderColor: COLORS.line,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  subMark: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  subMarkSample: { color: COLORS.primary },
+  subMark: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
+  subMarkSample: { color: '#FFFFFF' },
   subTap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  subText: { fontSize: 15, color: COLORS.text, flex: 1, lineHeight: 20 },
-  cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  msgs: { marginTop: 10, gap: 6 },
+  subText: { fontSize: 15, color: COLORS.text, flex: 1, lineHeight: 20, fontWeight: '600' },
+  cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  msgs: { marginTop: 10, gap: 8 },
   msg: {
-    backgroundColor: '#F3F4FF',
+    backgroundColor: COLORS.yellowSoft,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderWidth: 1,
-    borderColor: COLORS.cardLine,
+    paddingVertical: 10,
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    borderBottomWidth: 4,
   },
-  msgItem: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark, marginBottom: 2 },
-  msgText: { fontSize: 14, color: COLORS.text, lineHeight: 19 },
+  msgItem: { fontSize: 11.5, fontWeight: '800', color: '#7A5B00', marginBottom: 2 },
+  msgText: { fontSize: 14, color: COLORS.text, lineHeight: 19, fontWeight: '600' },
   msgReply: {
-    fontSize: 12,
+    fontSize: 11.5,
     color: COLORS.muted,
-    borderLeftWidth: 2,
+    borderLeftWidth: 3,
     borderLeftColor: COLORS.primary,
-    paddingLeft: 8,
-    marginBottom: 6,
+    paddingLeft: 7,
+    marginBottom: 4,
     lineHeight: 16,
+    fontWeight: '600',
   },
-  msgFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
-  msgMeta: { fontSize: 11, color: COLORS.muted },
-  replyBtn: {
-    borderWidth: 1,
-    borderColor: COLORS.primary,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-  },
-  replyText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
+  msgFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 },
+  msgMeta: { fontSize: 11.5, color: COLORS.muted, fontWeight: '600' },
+  replyBtn: { paddingHorizontal: 4, paddingVertical: 2 },
+  replyText: { color: COLORS.primary, fontSize: 12, fontWeight: '900' },
   msgBtn: {
     alignSelf: 'flex-start',
-    borderWidth: 1,
-    borderColor: COLORS.primary,
+    borderWidth: 2,
+    borderColor: COLORS.line,
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
   },
-  msgBtnText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
+  msgBtnText: { color: COLORS.primary, fontSize: 13, fontWeight: '900' },
   itemMsgBtn: {
     marginLeft: 8,
-    borderWidth: 1,
-    borderColor: COLORS.primary,
+    borderWidth: 2,
+    borderColor: COLORS.line,
     backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    borderRadius: 9,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
-  itemMsgText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
+  itemMsgText: { color: COLORS.primary, fontSize: 12, fontWeight: '900' },
   fab: {
     position: 'absolute',
-    right: 20,
-    bottom: 34,
-    borderRadius: 32,
-    shadowColor: '#5B5CE6',
-    shadowOpacity: 0.4,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 7 },
-    elevation: 7,
+    right: 18,
+    bottom: 28,
+    backgroundColor: COLORS.primary,
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    borderBottomWidth: 5,
+    borderRadius: 14,
+    paddingHorizontal: 22,
+    paddingVertical: 15,
   },
-  fabGrad: {
-    borderRadius: 32,
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.4)',
-    alignItems: 'center',
-  },
-  fabText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', letterSpacing: 0.3 },
+  fabText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
   screenBar: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingBottom: 14,
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.9)',
+    paddingBottom: 12,
+    backgroundColor: COLORS.bg,
+    borderBottomWidth: 2,
+    borderBottomColor: COLORS.line,
   },
   backBtn: { width: 60, alignItems: 'flex-start' },
-  screenTitle: { flex: 1, fontSize: 17, fontWeight: '800', color: COLORS.text, textAlign: 'center' },
+  screenTitle: { flex: 1, fontSize: 20, fontWeight: '900', color: COLORS.text, textAlign: 'center' },
   pairRow: {
+    ...EDGE,
+    borderBottomWidth: 4,
     backgroundColor: COLORS.card,
-    borderRadius: 20,
-    padding: 16,
+    borderRadius: 16,
+    padding: 14,
     marginBottom: 12,
-    borderWidth: 1,
-    borderColor: COLORS.cardLine,
-    ...SHADOW,
   },
-  pairName: { fontSize: 17, fontWeight: '700', color: COLORS.text },
+  pairName: { fontSize: 17, fontWeight: '900', color: COLORS.text },
   modalWrap: {
     flex: 1,
-    backgroundColor: 'rgba(30,27,75,0.35)',
+    backgroundColor: 'rgba(16,19,26,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
   },
   modalCard: {
     width: '100%',
+    ...EDGE,
+    borderBottomWidth: 6,
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
+    borderRadius: 20,
     padding: 20,
-    borderWidth: 1,
-    borderColor: COLORS.cardLine,
-    ...SHADOW,
   },
   updateBanner: {
     position: 'absolute',
     left: 14,
     right: 14,
+    ...EDGE,
+    borderBottomWidth: 4,
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    borderRadius: 16,
     padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.cardLine,
-    ...SHADOW,
     elevation: 12,
     zIndex: 30,
   },
   updateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  updateTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text, flex: 1 },
-  updateHide: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  updateTitle: { fontSize: 15, fontWeight: '900', color: COLORS.text, flex: 1 },
+  updateHide: { fontSize: 13, fontWeight: '900', color: COLORS.primary },
   updateBtns: { flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' },
   updateBtn: {
-    borderWidth: 1,
-    borderColor: COLORS.glassLine,
-    backgroundColor: 'rgba(255,255,255,0.7)',
-    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 7,
   },
   progressTrack: {
     height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(91,92,230,0.15)',
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.tickOff,
     overflow: 'hidden',
     marginTop: 12,
   },
-  progressFill: { height: 10, borderRadius: 5, backgroundColor: COLORS.primary },
+  progressFill: { height: 6, backgroundColor: COLORS.accent },
   editorBar: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
-    paddingBottom: 8,
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.9)',
+    paddingBottom: 10,
+    backgroundColor: COLORS.bg,
+    borderBottomWidth: 2,
+    borderBottomColor: COLORS.line,
   },
-  editorTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text, textAlign: 'center' },
+  editorTitle: { fontSize: 20, fontWeight: '900', color: COLORS.text, textAlign: 'center' },
   itemRow: {
+    ...EDGE,
+    borderBottomWidth: 3,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderWidth: 1,
-    borderColor: COLORS.glassLine,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     marginBottom: 8,
   },
-  itemText: { flex: 1, fontSize: 15, color: COLORS.text },
-  remove: { color: COLORS.danger, fontSize: 13, fontWeight: '600' },
+  itemText: { flex: 1, fontSize: 15, color: COLORS.text, fontWeight: '600' },
+  remove: { color: COLORS.danger, fontSize: 12.5, fontWeight: '900' },
   addRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginBottom: 4 },
   addInput: { flex: 1, marginBottom: 0 },
   addBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 16,
-    paddingHorizontal: 20,
+    ...EDGE,
+    borderBottomWidth: 4,
+    backgroundColor: COLORS.accent,
+    borderRadius: 12,
+    paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  modalTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text },
-  modalItem: { fontSize: 13, color: COLORS.muted, marginTop: 4 },
+  addBtnText: { color: COLORS.text, fontSize: 14, fontWeight: '900' },
+  modalTitle: { fontSize: 19, fontWeight: '900', color: COLORS.text },
+  modalItem: { fontSize: 13, color: COLORS.muted, marginTop: 4, fontWeight: '700' },
   modalReply: {
     fontSize: 13,
     color: COLORS.muted,
-    fontStyle: 'italic',
-    borderLeftWidth: 2,
+    borderLeftWidth: 3,
     borderLeftColor: COLORS.primary,
     paddingLeft: 8,
     marginTop: 8,
     lineHeight: 18,
+    fontWeight: '600',
   },
   modalBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
 });
